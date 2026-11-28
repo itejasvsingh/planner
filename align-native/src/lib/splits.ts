@@ -428,7 +428,8 @@ export function cashbackLabel(cashback: CashbackDetail, reminder = false): strin
 
 function shortDate(dateStr: string): string {
   if (!dateStr) return '';
-  const d = new Date(`${dateStr}T12:00:00`);
+  const ymd = /^\d{4}-\d{2}-\d{2}/.test(dateStr) ? `${dateStr.slice(0, 10)}T12:00:00` : dateStr;
+  const d = new Date(ymd);
   if (Number.isNaN(d.getTime())) return dateStr;
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
