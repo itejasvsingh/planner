@@ -36,15 +36,21 @@ class AlignSmsModule : Module() {
       val out = mutableListOf<Map<String, Any>>()
       context.contentResolver.query(
         Uri.parse("content://sms/inbox"),
-        arrayOf(Telephony.Sms.BODY, Telephony.Sms.DATE),
+        arrayOf(Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.ADDRESS),
         "${Telephony.Sms.DATE} > ?",
         arrayOf(since.toString()),
         "${Telephony.Sms.DATE} ASC"
       )?.use { c ->
         val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
         val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
+        val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
         while (c.moveToNext() && out.size < 300) {
           val body = c.getString(bodyIdx) ?: continue
+          val addr = c.getString(addrIdx) ?: continue
+          // In India, bank/UPI transactional SMS come from 6-character alphanumeric sender IDs
+          // (e.g. HDFCBK, SBIINB, ICICIB). Regular phone numbers (all digits, or starting with +)
+          // are personal contacts — never forward those.
+          if (!SmsForwarder.looksLikeBankSender(addr)) continue
           if (SmsForwarder.looksLikeTransaction(body)) {
             out.add(mapOf("text" to body, "date" to c.getLong(dateIdx).toDouble()))
           }

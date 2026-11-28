@@ -310,20 +310,26 @@ export function recentFriends(items: Item[]): string[] {
     .map(b => b.name);
 }
 
+/** The split update that settles a single expense between you and `name`, or null if already settled. */
+export function settleItemPatch(item: Item, name: string): ExpenseSplit | null {
+  if (item.type !== 'expense') return null;
+  const s = splitOf(item);
+  if (!s || !s.people.some(p => sameName(p.name, name))) return null;
+  let changed = false;
+  const people = s.people.map(p => {
+    if (s.paidBy === YOU && sameName(p.name, name) && !p.settled) { changed = true; return { ...p, settled: true }; }
+    return p;
+  });
+  const youSettled = sameName(s.paidBy, name) && !s.youSettled ? (changed = true) : s.youSettled;
+  return changed ? { ...s, people, ...(youSettled ? { youSettled: true } : {}) } : null;
+}
+
 /** The split updates that settle everything between you and `name`. */
 export function settleUpPatches(items: Item[], name: string): { id: string; split: ExpenseSplit }[] {
   const out: { id: string; split: ExpenseSplit }[] = [];
   for (const item of items) {
-    if (item.type !== 'expense') continue;
-    const s = splitOf(item);
-    if (!s || !s.people.some(p => sameName(p.name, name))) continue;
-    let changed = false;
-    const people = s.people.map(p => {
-      if (s.paidBy === YOU && sameName(p.name, name) && !p.settled) { changed = true; return { ...p, settled: true }; }
-      return p;
-    });
-    const youSettled = sameName(s.paidBy, name) && !s.youSettled ? (changed = true) : s.youSettled;
-    if (changed) out.push({ id: item.id, split: { ...s, people, ...(youSettled ? { youSettled: true } : {}) } });
+    const split = settleItemPatch(item, name);
+    if (split) out.push({ id: item.id, split });
   }
   return out;
 }
@@ -420,6 +426,13 @@ export function cashbackLabel(cashback: CashbackDetail, reminder = false): strin
   return `Cashback ₹${fmt(cashback.amount)} kept by ${payer}`;
 }
 
+function shortDate(dateStr: string): string {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
 /** A quick reminder that shows both sides of the balance and the amount left after netting. */
 export function reminderText(b: FriendBalance): string {
   const { toYou, toThem, net } = reminderBreakdown(b);
@@ -431,12 +444,13 @@ export function reminderText(b: FriendBalance): string {
   const entries = b.open.slice(0, 4);
   for (const e of entries) {
     const title = e.title.length > 28 ? `${e.title.slice(0, 27)}…` : e.title;
+    const when = shortDate(e.date);
     const cashback = e.cashback
       ? ` (cashback ₹${fmt(e.cashback.amount)} ${e.cashback.mode === 'share'
         ? 'shared, included'
         : `kept by ${sameName(e.cashback.paidBy, YOU) ? 'me' : e.cashback.paidBy}`})`
       : '';
-    lines.push(`${e.amount > 0 ? '•' : '−'} ${title} ₹${fmt(Math.abs(e.amount))}${cashback}`);
+    lines.push(`${e.amount > 0 ? '•' : '−'} ${title}${when ? ` (${when})` : ''} ₹${fmt(Math.abs(e.amount))}${cashback}`);
   }
   if (b.open.length > entries.length) lines.push(`+ ${b.open.length - entries.length} more`);
   return lines.join('\n');

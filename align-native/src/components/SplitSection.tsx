@@ -120,6 +120,11 @@ export default function SplitSection({ total, draft, onChange, recent, groups = 
             <Text style={{ color: name.trim() ? c.onAccent : c.textTertiary, fontWeight: '700' }}>Add</Text>
           </Pressable>
         </View>
+        {draft.friends.length === 0 && (
+          <Text style={{ color: c.textTertiary, fontSize: 12 }}>
+            Add at least one friend above to split this bill.
+          </Text>
+        )}
       </View>
 
       {draft.friends.length > 0 && (
@@ -185,15 +190,32 @@ export default function SplitSection({ total, draft, onChange, recent, groups = 
                 </View>
               ))}
             </View>
-            {(draft.method === 'exact' || draft.method === 'percent') && (
-              <Pressable accessibilityRole="button" onPress={() => {
-                // Start from an even split, then adjust
-                if (draft.method === 'exact') set({ exact: Object.fromEntries(people.map((p, i) => [p, String(equal[i] || 0)])) });
-                else set({ percent: Object.fromEntries(people.map((p, i) => [p, String(i ? Math.floor(10000 / people.length) / 100 : Math.round((100 - (people.length - 1) * Math.floor(10000 / people.length) / 100) * 100) / 100)])) });
-              }} hitSlop={6}>
-                <Text style={{ color: c.accent, fontWeight: '600', fontSize: 13 }}>Fill in evenly</Text>
-              </Pressable>
-            )}
+            {(draft.method === 'exact' || draft.method === 'percent') && (() => {
+              const parseN = (v: string | undefined) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+              const assigned = people.reduce((sum, p) => sum + parseN((draft.method === 'exact' ? draft.exact : draft.percent)[p]), 0);
+              const target = draft.method === 'exact' ? total : 100;
+              const diff = Math.round((target - assigned) * 100) / 100;
+              const balanced = Math.abs(diff) <= (draft.method === 'exact' ? 0.005 : 0.01);
+              const statusText = balanced
+                ? (draft.method === 'exact' ? `All ₹${fmt(total)} assigned ✓` : '100% assigned ✓')
+                : diff > 0
+                  ? (draft.method === 'exact' ? `₹${fmt(diff)} left to assign` : `${fmt(diff)}% left to assign`)
+                  : (draft.method === 'exact' ? `₹${fmt(-diff)} over total` : `${fmt(-diff)}% over 100%`);
+              return (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ color: balanced ? c.income : c.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                    {statusText}
+                  </Text>
+                  <Pressable accessibilityRole="button" onPress={() => {
+                    // Start from an even split, then adjust
+                    if (draft.method === 'exact') set({ exact: Object.fromEntries(people.map((p, i) => [p, String(equal[i] || 0)])) });
+                    else set({ percent: Object.fromEntries(people.map((p, i) => [p, String(i ? Math.floor(10000 / people.length) / 100 : Math.round((100 - (people.length - 1) * Math.floor(10000 / people.length) / 100) * 100) / 100)])) });
+                  }} hitSlop={6}>
+                    <Text style={{ color: c.accent, fontWeight: '600', fontSize: 13 }}>Fill in evenly</Text>
+                  </Pressable>
+                </View>
+              );
+            })()}
           </View>
 
           {/* Cashback that came on the bill, often later: in rupees or a percent, shared or kept by whoever paid */}

@@ -24,7 +24,7 @@ import { todayKey } from '@/lib/dates';
 import NinetyDayView from '@/components/finance/NinetyDayView';
 import { savePlace } from '@/lib/places-store';
 import { spotCentre, type Spot } from '@/lib/places';
-import { friendBalances, friendHistory, groupDefaultDraft, groupNames, groupTotals, inGroup, recentFriends, settleAmountPatches, settleUpPatches, splitOf, type SplitDraft } from '@/lib/splits';
+import { friendBalances, friendHistory, groupDefaultDraft, groupNames, groupTotals, inGroup, recentFriends, settleAmountPatches, settleItemPatch, settleUpPatches, splitOf, type SplitDraft } from '@/lib/splits';
 
 /** "Split with Rahul" / "Split with 3" for a transaction row. */
 function splitLabel(item: any) {
@@ -205,9 +205,21 @@ export default function FinanceScreen() {
     const settleUp = (name: string) => {
         for (const p of settleUpPatches(scoped(name), name)) void updateItem(p.id, { split: p.split });
     };
+    const settleOne = (id: string, name: string) => {
+        const item = items.find(i => i.id === id);
+        const split = item && settleItemPatch(item, name);
+        if (split) void updateItem(id, { split });
+    };
     const payFriend = (name: string, amount: number) => {
         for (const p of settleAmountPatches(scoped(name), name, amount).patches) void updateItem(p.id, { split: p.split });
     };
+    const recentUnsplit = useMemo(
+        () => [...items]
+            .filter(i => i.type === 'expense' && !i.excluded && !splitOf(i) && amountOf(i) > 0)
+            .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`))
+            .slice(0, 6),
+        [items],
+    );
 
     // The chips filter the cycle on screen; typing a search looks through all of history.
     const searching = query.trim() !== '';
@@ -373,10 +385,33 @@ export default function FinanceScreen() {
                                 <Users color={c.onAccent} size={18} />
                                 <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 15 }}>Split a bill</Text>
                             </Pressable>
+                            {recentUnsplit.length > 0 && (
+                                <View style={{ marginTop: 12, gap: 6 }}>
+                                    <Text style={{ color: c.textTertiary, fontSize: 12, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' }}>
+                                        Split a recent expense
+                                    </Text>
+                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                                        {recentUnsplit.map(exp => (
+                                            <Pressable
+                                                key={exp.id}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Split ${exp.title || 'expense'} ₹${amountOf(exp)}`}
+                                                onPress={() => { setEditingItem(exp); setStartSplit(true); setIsSheetVisible(true); }}
+                                                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radius.pill, backgroundColor: c.backgroundElement, borderWidth: 1, borderColor: c.border }}
+                                            >
+                                                <Text style={{ color: c.text, fontSize: 13, fontWeight: '600' }} numberOfLines={1}>
+                                                    {exp.title || 'Expense'} · {formatMoney(amountOf(exp))}
+                                                </Text>
+                                            </Pressable>
+                                        ))}
+                                    </ScrollView>
+                                </View>
+                            )}
                             <FriendsCard
                                 balances={balances}
                                 history={name => friendHistory(activeGroup ? inGroup(items, activeGroup) : items, name)}
                                 onSettle={settleUp}
+                                onSettleItem={settleOne}
                                 onPay={payFriend}
                                 onViewTransaction={id => {
                                     const transaction = items.find(item => item.id === id);

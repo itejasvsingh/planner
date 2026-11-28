@@ -129,6 +129,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
             // A new expense is pinned where you are now, unless you change it first (or turned automatic pinning off)
             if (!item) void autoPlace().then(r => { if (r && !placeTouched.current) { setPlace(r.place); if (r.placeName) setPlaceName(r.placeName); setPlaceAuto(true); } });
             setMoreOpen(startSplit || (!!item && (item.bookmarked === true || item.excluded === true || !!item.note || !!item.tags?.length || !!item.refundOf || !!item.isRecurring || !!splitOf(item) || isLatLng(item.place))));
+            if (startSplit) scrollWhenGrown.current = true;
             setExcluded(item?.excluded === true);
             // Keep the time the bank gave (editing must never wipe it)
             setTime(item?.time || '');
@@ -141,7 +142,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                 setCategory(resolveCategory(item.category, kindForType(item.type), categoryConfig).name);
                 setDate(item.date || dateToKey(new Date()));
                 setIsRecurring(!!item.isRecurring);
-                setIsSplit(!!split);
+                setIsSplit(!!split || startSplit);
                 setSplitDraft(split ? draftFrom(split) : emptyDraft());
             } else {
                 setType('expense');
@@ -166,7 +167,8 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
         }
     }, [type, item, categoryConfig]);
 
-    const splitInvalid = isSplit && type === 'expense' && !!buildSplit(parseFloat(amount) || 0, splitDraft).error;
+    const splitError = isSplit && type === 'expense' ? buildSplit(parseFloat(amount) || 0, splitDraft).error : undefined;
+    const splitInvalid = !!splitError;
     const canSave = !!amount && !!title && !splitInvalid;
 
     const handleSave = async () => {
@@ -374,6 +376,9 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                                     </Pressable>
                                                 </View>
                                             ))}
+                                            {type === 'expense' && isSplit && (
+                                                <SplitSection total={parseFloat(amount) || 0} draft={splitDraft} onChange={setSplitDraft} recent={friends} groups={groups} groupDrafts={groupDrafts} />
+                                            )}
                                             <View style={{ gap: 8 }}>
                                                 <View>
                                                     <Text style={[Type.body, { color: c.text, fontWeight: '600' }]}>Note and tags</Text>
@@ -470,9 +475,6 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                                     {placeAuto && !!place && <Text style={[Type.caption, { color: c.textTertiary }]}>Pinned automatically from where you are now. Change or remove it anytime.</Text>}
                                                 </View>
                                             )}
-                                            {type === 'expense' && isSplit && (
-                                                <SplitSection total={parseFloat(amount) || 0} draft={splitDraft} onChange={setSplitDraft} recent={friends} groups={groups} groupDrafts={groupDrafts} />
-                                            )}
                                         </View>
                                     )}
                                 </View>
@@ -481,6 +483,11 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                     </ScrollView>
 
                     {/* Actions: always visible below the form */}
+                    {!!amount && !!title && !!splitError && (
+                        <Text style={[Type.caption, { color: c.expense, fontWeight: '600', textAlign: 'center', marginTop: 6 }]}>
+                            {splitError}
+                        </Text>
+                    )}
 
                     <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
                         {item && (

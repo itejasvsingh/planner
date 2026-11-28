@@ -14,9 +14,11 @@ const day = (key: string) => (key ? new Date(`${key}T12:00:00`).toLocaleDateStri
  * Tap a friend to see the expenses behind it, record a payment (any amount, oldest first), remind them on WhatsApp,
  * or settle everything (tap twice to confirm).
  */
-export default function FriendsCard({ balances, onSettle, onPay, groups = [], group = null, onGroup, onViewTransaction, history }: {
+export default function FriendsCard({ balances, onSettle, onSettleItem, onPay, groups = [], group = null, onGroup, onViewTransaction, history }: {
   balances: FriendBalance[];
   onSettle: (name: string) => void;
+  /** Settles a single expense with `name`. */
+  onSettleItem?: (id: string, name: string) => void;
   /** Records a payment of `amount` with `name`. */
   onPay?: (name: string, amount: number) => void;
   groups?: { name: string; net: number }[];
@@ -69,7 +71,20 @@ export default function FriendsCard({ balances, onSettle, onPay, groups = [], gr
                   <Text style={{ color: c.textTertiary, fontSize: 12 }} numberOfLines={1}>{day(e.date)}{e.group ? ` · ${e.group}` : ''}</Text>
                 </View>
                 <View style={styles.entryAmount}>
-                  {amountLink(e.id, e.title, e.amount, 14, e.status === 'settled')}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {amountLink(e.id, e.title, e.amount, 14, e.status === 'settled')}
+                    {onSettleItem && e.status !== 'settled' && !e.refund && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Settle ${e.title} with ${b.name}`}
+                        onPress={() => onSettleItem(e.id, b.name)}
+                        hitSlop={6}
+                        style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: Radius.pill, backgroundColor: c.accentSoft }}
+                      >
+                        <Text style={{ color: c.accent, fontSize: 11, fontWeight: '700' }}>Settle</Text>
+                      </Pressable>
+                    )}
+                  </View>
                   <Text style={{ color: e.status === 'settled' ? c.income : c.textTertiary, fontSize: 11, fontWeight: '600' }}>
                     {e.refund ? (e.refund < 0 ? `Cashback: ₹${fmt(-e.refund)} back to them` : `Cashback: ₹${fmt(e.refund)} back to you`) : e.status === 'settled' ? '✓ Settled' : e.status === 'part' ? `₹${fmt(e.paid)} of ₹${fmt(Math.abs(e.amount))} paid` : 'Open'}
                   </Text>
@@ -165,6 +180,13 @@ export default function FriendsCard({ balances, onSettle, onPay, groups = [], gr
                       />
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityLabel={`Fill full amount ₹${fmt(Math.abs(b.net))}`}
+                        onPress={() => setPayText(String(Math.abs(b.net)))}
+                        style={{ paddingHorizontal: 12, justifyContent: 'center', borderRadius: Radius.md, backgroundColor: c.backgroundMuted }}>
+                        <Text style={{ color: c.textSecondary, fontWeight: '700', fontSize: 13 }}>Full</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
                         accessibilityLabel={`Record payment with ${b.name}`}
                         disabled={!(parseFloat(payText) > 0)}
                         onPress={() => { onPay(b.name, parseFloat(payText)); setPayText(''); setConfirming(null); }}
@@ -219,7 +241,9 @@ export default function FriendsCard({ balances, onSettle, onPay, groups = [], gr
               <Pressable key={g.name ?? 'all'} accessibilityRole="button" accessibilityState={{ selected: active }} accessibilityLabel={g.name ? `Group ${g.name}` : 'All friends'}
                 onPress={() => { onGroup(g.name); setOpen(null); }}
                 style={[styles.chip, active ? { backgroundColor: c.accentFill, borderColor: c.accentFill } : { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
-                <Text style={{ color: active ? c.onAccent : c.text, fontWeight: '600', fontSize: 12 }}>{g.name ?? 'All'}</Text>
+                <Text style={{ color: active ? c.onAccent : c.text, fontWeight: '600', fontSize: 12 }}>
+                  {g.name ? (Math.round(g.net * 100) !== 0 ? `${g.name} · ${g.net > 0 ? '+' : '−'}₹${fmt(Math.abs(g.net))}` : g.name) : 'All'}
+                </Text>
               </Pressable>
             );
           })}

@@ -12,9 +12,10 @@ class SmsReceiver : BroadcastReceiver() {
     if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
     if (!SmsForwarder.isConfigured(context)) return
 
-    // A long SMS arrives as several parts; join them per sender
+    // A long SMS arrives as several parts; join them per sender and filter by bank sender ID first
     val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
     val texts = parts.groupBy { it.displayOriginatingAddress ?: "" }
+      .filterKeys { SmsForwarder.looksLikeBankSender(it) }
       .values
       .map { group -> group.joinToString("") { it.displayMessageBody ?: "" } }
       .filter { SmsForwarder.looksLikeTransaction(it) }
