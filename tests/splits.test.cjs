@@ -157,7 +157,7 @@ test('reminder nets what you owe against what the friend owes and shows both sid
 
   assert.deepEqual(reminderBreakdown(balance), { toYou: 500, toThem: 100, net: 400 });
   const msg = reminderText(balance);
-  assert.ok(msg.startsWith('Hi Rahul! Net due ₹400 (you owe ₹500; I owe ₹100).'), msg);
+  assert.ok(msg.startsWith('Hey Rahul! Quick check-in — ₹400 is pending (₹500 − ₹100):'), msg);
   assert.ok(msg.includes('• Dinner (1 Oct) ₹500') && msg.includes('− Cab (2 Oct) ₹100'), msg);
   assert.ok(msg.length < 150, `expected a short message, got ${msg.length} characters`);
 });
@@ -179,7 +179,7 @@ test('groups: names (newest first), one group\'s splits, totals; reminder text',
   assert.deepEqual(t.map(g => [g.name, g.net]), [['Flat', -666.67], ['Goa', 500]]);
   const rahul = friendBalances(items).find(b => b.name === 'Rahul');
   const msg = reminderText(rahul);
-  assert.ok(msg.startsWith('Hi Rahul! You owe me ₹700.'), msg);
+  assert.ok(msg.startsWith('Hey Rahul! Quick check-in — ₹700 is pending from our splits:'), msg);
   assert.ok(msg.includes('• Hotel (1 Oct) ₹500') && msg.includes('• Chai (6 Oct) ₹200'));
   const owesMe = friendBalances(items).find(b => b.name === 'Priya');
   assert.equal(reminderText(owesMe), '', 'nothing to remind when you owe them');

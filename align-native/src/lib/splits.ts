@@ -440,8 +440,8 @@ export function reminderText(b: FriendBalance): string {
   if (!(net > 0)) return '';
 
   const lines = [toThem > 0
-    ? `Hi ${b.name}! Net due ₹${fmt(net)} (you owe ₹${fmt(toYou)}; I owe ₹${fmt(toThem)}).`
-    : `Hi ${b.name}! You owe me ₹${fmt(net)}.`];
+    ? `Hey ${b.name}! Quick check-in — ₹${fmt(net)} is pending (₹${fmt(toYou)} − ₹${fmt(toThem)}):`
+    : `Hey ${b.name}! Quick check-in — ₹${fmt(net)} is pending from our splits:`];
   const entries = b.open.slice(0, 4);
   for (const e of entries) {
     const title = e.title.length > 28 ? `${e.title.slice(0, 27)}…` : e.title;
@@ -454,6 +454,7 @@ export function reminderText(b: FriendBalance): string {
     lines.push(`${e.amount > 0 ? '•' : '−'} ${title}${when ? ` (${when})` : ''} ₹${fmt(Math.abs(e.amount))}${cashback}`);
   }
   if (b.open.length > entries.length) lines.push(`+ ${b.open.length - entries.length} more`);
+  lines.push('Whenever you get a chance, thanks!');
   return lines.join('\n');
 }
 
