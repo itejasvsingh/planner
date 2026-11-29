@@ -1132,6 +1132,30 @@ console.log('Session fetched:', !!sessionSnap);
             return;
         }
 
+                // 2b. Fast-path: Clear/remove all tasks/reminders for a specific day (e.g. "remove all reminders for today")
+        const clearMatch = trimmedText.match(/^(?:remove|delete|clear)\s+(?:all\s+)?(?:my\s+)?(?:tasks|reminders|events|schedule)(?:\s+(?:for|on|of))?\s*(today|tomorrow|yesterday|\d{4}-\d{2}-\d{2}|\d{1,2}\s+[a-z]+)?$/i);
+        if (clearMatch) {
+            const rawWhen = (clearMatch[1] || "today").trim();
+            const targetDate = parseNaturalDate(rawWhen, today) || today;
+            const variants = getPhoneVariants(senderPhone);
+            const snap = await db.collection('planner_items')
+                .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
+                .where('dueDate', '==', targetDate)
+                .get();
+            const toDelete = snap.docs.filter(d => d.data()?.type === 'task');
+            if (toDelete.length === 0) {
+                await sendWhatsAppTextMessage(senderPhone, `No reminders found for *${formatFriendlyDate(targetDate)}*.`);
+                return;
+            }
+            await Promise.all(toDelete.map(d => d.ref.delete()));
+            const msg = `🗑️ Removed ${toDelete.length} reminder${toDelete.length === 1 ? '' : 's'} for *${formatFriendlyDate(targetDate)}*.`;
+            await Promise.all([
+                sendWhatsAppTextMessage(senderPhone, msg),
+                updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: msg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
+            ]);
+            return;
+        }
+
         // 2a. Fast-path: Handle simple affirmations ("yes", "sure", "add it", etc.)
         const isAffirmation = /^(yes|yeah|yep|yup|sure|add it|please add|confirm|ok|okay|do it|plz add|haan|ha|yes please|add)$/i.test(trimmedText);
 
@@ -1405,7 +1429,8 @@ DECISION STEP (Decide first what this message is):
    - CRITICAL: When the user forwards an announcement or assignment with a deadline, DO NOT ask if they want to add it. Immediately extract it as a task so it is added directly to their planner!
 2. "UPDATE_LAST": The user wants to adjust, reschedule, or correct the previous item (e.g., "actually make it 9am", "make it 500", "change date to tomorrow").
 3. "QUERY": The user is asking a question about their schedule, pending tasks, deadlines, reminders, expenses, budget, or financial summary.
-4. "CONVERSATION": Casual greeting, thank you, or general chat with no task, expense, or question.
+4. "DELETE": The user wants to delete/remove/clear tasks or reminders (by date like today/tomorrow, or by title).
+5. "CONVERSATION": Casual greeting, thank you, or general chat with no task, expense, delete, or question. NEVER claim you added, updated, or deleted anything in CONVERSATION.
 
 EXTRACTION RULES FOR "INTAKE":
 Extract every detected expense or reminder into the "items" array:
@@ -1495,6 +1520,34 @@ Format:
                 });
                 return;
             }
+        }
+
+                // A2. Handle DELETE (natural-language delete by date or title)
+        if (parsed?.intent === 'DELETE') {
+            const variants = getPhoneVariants(senderPhone);
+            const snap = await db.collection('planner_items')
+                .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
+                .get();
+            const targetDate = parsed.dueDate ? (parseNaturalDate(String(parsed.dueDate), today) || String(parsed.dueDate)) : null;
+            const titleQuery = parsed.title ? String(parsed.title).trim().toLowerCase() : null;
+            const toDelete = snap.docs.filter(d => {
+                const x = d.data();
+                if (x?.type !== 'task') return false;
+                if (targetDate && x.dueDate !== targetDate) return false;
+                if (titleQuery && !String(x.title || '').toLowerCase().includes(titleQuery)) return false;
+                return Boolean(targetDate || titleQuery);
+            });
+            if (toDelete.length === 0) {
+                await sendWhatsAppTextMessage(senderPhone, "Couldn't find any matching reminders to remove.");
+                return;
+            }
+            await Promise.all(toDelete.map(d => d.ref.delete()));
+            const msg = `🗑️ Removed ${toDelete.length} reminder${toDelete.length === 1 ? '' : 's'}${targetDate ? ` for *${formatFriendlyDate(targetDate)}*` : ''}.`;
+            await Promise.all([
+                sendWhatsAppTextMessage(senderPhone, msg),
+                updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: msg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
+            ]);
+            return;
         }
 
         // B. Handle UPDATE_LAST (Corrections/Rescheduling)
