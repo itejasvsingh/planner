@@ -440,8 +440,8 @@ export function reminderText(b: FriendBalance): string {
   if (!(net > 0)) return '';
 
   const lines = [toThem > 0
-    ? `Hey ${b.name}! Quick check-in — ₹${fmt(net)} is pending (₹${fmt(toYou)} − ₹${fmt(toThem)}):`
-    : `Hey ${b.name}! Quick check-in — ₹${fmt(net)} is pending from our splits:`];
+    ? `Hi ${b.name}! I'm Align, an AI personal assistant. Quick check-in — ₹${fmt(net)} is pending (₹${fmt(toYou)} − ₹${fmt(toThem)}):`
+    : `Hi ${b.name}! I'm Align, an AI personal assistant. Quick check-in — ₹${fmt(net)} is pending from our splits:`];
   const entries = b.open.slice(0, 4);
   for (const e of entries) {
     const title = e.title.length > 28 ? `${e.title.slice(0, 27)}…` : e.title;
@@ -454,7 +454,7 @@ export function reminderText(b: FriendBalance): string {
     lines.push(`${e.amount > 0 ? '•' : '−'} ${title}${when ? ` (${when})` : ''} ₹${fmt(Math.abs(e.amount))}${cashback}`);
   }
   if (b.open.length > entries.length) lines.push(`+ ${b.open.length - entries.length} more`);
-  lines.push('Whenever you can, thanks! — Sent via Align');
+  lines.push('Whenever you can, thanks!');
   return lines.join('\n');
 }
 
