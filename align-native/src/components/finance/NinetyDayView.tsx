@@ -72,18 +72,9 @@ export default function NinetyDayView({ items, config, onSelectCategory }: { ite
         />
       </View>
 
-      <Text style={[styles.header, { color: c.textTertiary }]}>Week by week</Text>
-      <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }, Shadow.card]}>
-        <BarChart
-          height={90}
-          tickEvery={3}
-          bars={o.weeks.map((w) => ({ key: w.from, label: day(w.from), value: w.spent, detail: `Week of ${day(w.from)}: ${inr(w.spent)} (${compact(w.spent)})` }))}
-        />
-      </View>
-
-      <Text style={[styles.header, { color: c.textTertiary }]}>Where it went · vs previous 30 days</Text>
+      <Text style={[styles.header, { color: c.textTertiary }]}>Top categories · vs previous 30d</Text>
       <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border, paddingVertical: 4 }, Shadow.card]}>
-        {o.categories.slice(0, 10).map((cat, i) => {
+        {o.categories.slice(0, 6).map((cat, i) => {
           const meta = resolveCategory(cat.name, 'expense', config);
           return (
             <Pressable key={cat.name} accessibilityRole="button" accessibilityLabel={`Show ${meta.name} transactions`} onPress={() => onSelectCategory(cat.name)}

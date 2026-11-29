@@ -190,30 +190,33 @@ export default function AnalysisView({
     <View style={{ gap: 4 }}>
       <CycleStepper payday={payday} offset={offset} onChange={onOffsetChange} />
 
-      {/* Headline: what you spent, how that compares, where it's heading */}
+      {/* Headline: what you spent, how that compares, and income / saved / per day */}
       <View style={[styles.hero, { backgroundColor: c.heroFill, borderColor: c.border }]}>
         <Text style={[styles.tileLabel, { color: c.onHero, opacity: 0.7 }]}>Spent this cycle</Text>
         <Text style={[styles.heroValue, { color: c.onHero }]} numberOfLines={1} adjustsFontSizeToFit>{money(summary.spent)}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           {prevSummary.spent > 0 && <ChangeBadge pct={spentPct} />}
-          <Text style={{ color: c.onHero, opacity: 0.7, fontSize: 13 }}>{prevSummary.spent > 0 ? (inProgress ? 'vs same days last cycle' : 'vs previous cycle') : 'Nothing earlier to compare with yet'}</Text>
+          <Text style={{ color: c.onHero, opacity: 0.75, fontSize: 13 }}>
+            {prevSummary.spent > 0 ? (inProgress ? 'vs same days last cycle' : 'vs previous cycle') : 'No prior cycle to compare yet'}
+          </Text>
         </View>
-        {(() => { const p = inProgress && elapsed >= 3 && elapsed < cycle.days ? `On pace for ${money(data.pace.projected)} this cycle` : data.pace.recurring > 0 ? `Bills add ${money(data.pace.recurring)} more` : null; return p ? <Text style={{ color: c.onHero, opacity: 0.7, fontSize: 13 }}>{p}</Text> : null; })()}
-      </View>
-
-      {/* Income, saved, per day: one card, three columns */}
-      <View style={[styles.stats, { backgroundColor: c.backgroundElement, borderColor: c.border }, Shadow.card]}>
-        {[
-          { label: 'Income', value: money(summary.income), sub: 'Received', color: c.text },
-          { label: summary.net >= 0 ? 'Saved' : 'Overspent', value: money(Math.abs(summary.net)), sub: summary.savingsRate === null ? 'No income logged yet' : `${Math.round(summary.savingsRate * 100)}% kept`, color: summary.net >= 0 ? c.income : c.expense },
-          { label: 'Per day', value: money(Math.round(avgPerDay)), sub: `over ${elapsed} ${elapsed === 1 ? 'day' : 'days'}`, color: c.text },
-        ].map((x, i) => (
-          <View key={x.label} style={[styles.stat, i > 0 && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border }]}>
-            <Text style={[styles.tileLabel, { color: c.textSecondary }]}>{x.label}</Text>
-            <Text style={[styles.statValue, { color: x.color }]} numberOfLines={1} adjustsFontSizeToFit>{x.value}</Text>
-            <Text style={{ color: c.textTertiary, fontSize: 12 }} numberOfLines={1}>{x.sub}</Text>
-          </View>
-        ))}
+        {inProgress && elapsed >= 3 && elapsed < cycle.days && (
+          <Text style={{ color: c.onHero, opacity: 0.75, fontSize: 13 }}>
+            On pace for {money(data.pace.projected)} this cycle
+          </Text>
+        )}
+        <View style={{ flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.18)', marginTop: 10, paddingTop: 12 }}>
+          {[
+            { label: 'Income', value: compact(summary.income) },
+            { label: summary.net >= 0 ? 'Saved' : 'Overspent', value: compact(Math.abs(summary.net)) },
+            { label: 'Per day', value: compact(Math.round(avgPerDay)) },
+          ].map((x, i) => (
+            <View key={x.label} style={{ flex: 1, paddingLeft: i > 0 ? 10 : 0 }}>
+              <Text style={{ color: c.onHero, opacity: 0.65, fontSize: 11, fontWeight: '600' }}>{x.label}</Text>
+              <Text style={{ color: c.onHero, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'], marginTop: 2 }} numberOfLines={1}>{x.value}</Text>
+            </View>
+          ))}
+        </View>
       </View>
 
       {!hasData ? (
@@ -293,14 +296,10 @@ export default function AnalysisView({
           )}
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: moreCharts }} onPress={() => setMoreCharts(v => !v)}
             style={{ alignSelf: 'center', marginTop: 18, paddingVertical: 10, paddingHorizontal: 18, borderRadius: Radius.pill, borderWidth: 1, borderColor: c.border }}>
-            <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>{moreCharts ? 'Hide charts' : 'More charts'}</Text>
+            <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>{moreCharts ? 'Hide detailed charts' : 'Detailed charts'}</Text>
           </Pressable>
           {moreCharts && (
             <>
-          <Section title="Net savings this cycle">
-            <NetSavingsChart points={net} />
-          </Section>
-
           <Section title="Daily spending">
             <BarChart
               avg={avgPerDay}
@@ -327,29 +326,7 @@ export default function AnalysisView({
                 detail: `${short(t.cycle.start)} cycle · spent ${money(t.spent)} · income ${money(t.income)}`,
               }))}
             />
-            <View style={[styles.table, { borderTopColor: c.border }]}>
-              {trend.slice(-3).reverse().filter(t => t.spent > 0 || t.income > 0).map(t => (
-                <View key={t.cycle.startKey} style={styles.tableRow}>
-                  <Text style={{ color: c.textSecondary, fontSize: 13, flex: 1 }}>{t.cycle.start.toLocaleDateString('en-US', { month: 'long' })}</Text>
-                  <Text style={{ color: c.text, fontSize: 13, fontVariant: ['tabular-nums'], width: 90, textAlign: 'right' }}>{compact(t.spent)} spent</Text>
-                  <Text style={{ color: c.textSecondary, fontSize: 13, fontVariant: ['tabular-nums'], width: 100, textAlign: 'right' }}>{compact(t.income)} in</Text>
-                </View>
-              ))}
-            </View>
           </Section>}
-
-          <Section title="By weekday">
-            <BarChart
-              wide
-              height={90}
-              bars={['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => ({
-                key: d,
-                label: d.slice(0, 1),
-                value: weekdays[i],
-                detail: `${d} · ${money(weekdays[i])} this cycle`,
-              }))}
-            />
-          </Section>
 
           {onSelectPlace && onSelectShop && onNameSpot && (
             <WhereYouSpend expenses={data.current.filter(isExpense)} onSelectPlace={onSelectPlace} onSelectShop={onSelectShop} onNameSpot={onNameSpot} />
