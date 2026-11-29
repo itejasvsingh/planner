@@ -3,6 +3,19 @@
  * (see tests/recurring.test.cjs).
  */
 
+export type RecurringSplit = {
+  total: number;
+  paidBy: string;
+  method: 'equal' | 'exact' | 'percent' | 'shares';
+  yourShare: number;
+  yourPercent?: number;
+  yourShares?: number;
+  group?: string;
+  people: { name: string; share: number; percent?: number; shares?: number; settled?: boolean; paid?: number }[];
+  youSettled?: boolean;
+  youPaid?: number;
+};
+
 export type RecurringItem = {
   id: string;
   type?: string;
@@ -11,6 +24,7 @@ export type RecurringItem = {
   date?: string | null;
   category?: string;
   tags?: string[];
+  split?: RecurringSplit | null;
   isRecurring?: boolean;
   isGeneratedRecurring?: boolean;
   recurringParentId?: string;
@@ -25,6 +39,7 @@ export type GeneratedBill = {
   category: string;
   tags: string[];
   splits: [];
+  split?: RecurringSplit;
   isRecurring: true;
   isGeneratedRecurring: true;
   recurringParentId: string;
@@ -62,6 +77,23 @@ export function billsToGenerate(items: RecurringItem[], now: Date = new Date()):
     // Clamp to the month's length (a bill on the 31st lands on the 30th in a 30-day month).
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const billDate = `${monthKey}-${pad(Math.min(Number(day) || 1, lastDay))}`;
+    const freshSplit: RecurringSplit | undefined = rec.split && Array.isArray(rec.split.people)
+      ? {
+          total: rec.split.total,
+          paidBy: rec.split.paidBy,
+          method: rec.split.method,
+          yourShare: rec.split.yourShare,
+          ...(rec.split.yourPercent !== undefined ? { yourPercent: rec.split.yourPercent } : {}),
+          ...(rec.split.yourShares !== undefined ? { yourShares: rec.split.yourShares } : {}),
+          ...(rec.split.group ? { group: rec.split.group } : {}),
+          people: rec.split.people.map(p => ({
+            name: p.name,
+            share: p.share,
+            ...(p.percent !== undefined ? { percent: p.percent } : {}),
+            ...(p.shares !== undefined ? { shares: p.shares } : {}),
+          })),
+        }
+      : undefined;
     out.push({
       type: 'expense',
       title: rec.title,
@@ -71,6 +103,7 @@ export function billsToGenerate(items: RecurringItem[], now: Date = new Date()):
       category: rec.category || '#Bills',
       tags: rec.tags || ['#Bills'],
       splits: [],
+      ...(freshSplit ? { split: freshSplit } : {}),
       isRecurring: true,
       isGeneratedRecurring: true,
       recurringParentId: rec.id,

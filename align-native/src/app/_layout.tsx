@@ -15,6 +15,7 @@ import { ThemeModeProvider, useThemeMode } from '@/lib/theme-context';
 import { Colors } from '@/constants/theme';
 import { PhoneProvider, usePhone } from '@/lib/phone-context';
 import LockScreen from '@/components/LockScreen';
+import PwaUpdateBanner from '@/components/PwaUpdateBanner';
 import { isSecurityEnabled } from '@/lib/auth';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -100,6 +101,7 @@ function RootNav() {
         <Stack.Screen name="buy" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
       </Stack>
+      <PwaUpdateBanner />
     </ThemeProvider>
   );
 }

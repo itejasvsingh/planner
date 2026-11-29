@@ -543,6 +543,7 @@ Respond ONLY with a valid, raw JSON object (no markdown, no backticks):
                         lastUserMessage: '[schedule image]',
                         lastBotMessage: saved.confirmationText,
                         lastDocId: saved.lastDocId,
+                        lastDocIds: saved.lastDocIds,
                         lastItem: saved.lastItem,
                     });
                     return;
@@ -649,6 +650,7 @@ async function updateSession(senderPhone: string, data: {
     lastUserMessage?: string;
     lastBotMessage?: string;
     lastDocId?: string | null;
+    lastDocIds?: string[];
     lastItem?: any;
     pendingProposal?: any;
 }) {
@@ -673,7 +675,8 @@ async function persistExtractedItems(
     now: Date
 ): Promise<{ 
     confirmationText: string; 
-    lastDocId: string | null; 
+    lastDocId: string | null;
+    lastDocIds: string[];
     lastItem: any; 
     hasTask: boolean;
     savePromises: Promise<any>[];
@@ -681,6 +684,7 @@ async function persistExtractedItems(
     const confirmationLines: string[] = [];
     const savePromises: Promise<any>[] = [];
     let lastSavedDocId: string | null = null;
+    const savedDocIds: string[] = [];
     let lastSavedItem: any = null;
     let hasTask = false;
 
@@ -712,6 +716,7 @@ async function persistExtractedItems(
                 );
                 confirmationLines.push(`✅ Logged ₹${expenseItem.amount} for ${expenseItem.title} under ${finalCategory}.`);
                 lastSavedDocId = docRef.id;
+                savedDocIds.push(docRef.id);
                 lastSavedItem = expenseItem;
             }
         }
@@ -765,6 +770,7 @@ async function persistExtractedItems(
                 const dateFormatted = formatFriendlyDate(dueDate, taskItem.dueTime as string | null);
                 confirmationLines.push(`${existing ? '🔄 Updated reminder' : '⏰ Added reminder'}: *${taskItem.title}*\n📅 *${dateFormatted}*\n🏷️ ${category}`);
                 lastSavedDocId = docRef.id;
+                savedDocIds.push(docRef.id);
                 lastSavedItem = taskItem;
                 hasTask = true;
             }
@@ -775,6 +781,7 @@ async function persistExtractedItems(
         return {
             confirmationText: confirmationLines.join('\n\n'),
             lastDocId: lastSavedDocId,
+            lastDocIds: savedDocIds,
             lastItem: lastSavedItem,
             hasTask,
             savePromises
@@ -1107,6 +1114,24 @@ console.log('Session fetched:', !!sessionSnap);
             return;
         }
 
+                // 2. Fast-path: Undo last item or batch ("undo", "undo last", "delete last", "delete all")
+        if (/^(undo|undo last|undo all|delete last|delete all|remove last|cancel last)$/i.test(trimmedText)) {
+            const ids: string[] = Array.isArray(session?.lastDocIds) && session.lastDocIds.length
+                ? session.lastDocIds
+                : session?.lastDocId ? [String(session.lastDocId)] : [];
+            if (!ids.length) {
+                await sendWhatsAppTextMessage(senderPhone, "Nothing recent to undo.");
+                return;
+            }
+            await Promise.all(ids.map(id => db.collection('planner_items').doc(String(id)).delete().catch(() => {})));
+            const undoMsg = `🗑️ Undid ${ids.length === 1 ? 'that last entry' : `${ids.length} items from your last message`}.`;
+            await Promise.all([
+                sendWhatsAppTextMessage(senderPhone, undoMsg),
+                updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: undoMsg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
+            ]);
+            return;
+        }
+
         // 2a. Fast-path: Handle simple affirmations ("yes", "sure", "add it", etc.)
         const isAffirmation = /^(yes|yeah|yep|yup|sure|add it|please add|confirm|ok|okay|do it|plz add|haan|ha|yes please|add)$/i.test(trimmedText);
 
@@ -1133,6 +1158,7 @@ console.log('Session fetched:', !!sessionSnap);
                         lastUserMessage: text,
                         lastBotMessage: result.confirmationText,
                         lastDocId: result.lastDocId,
+                        lastDocIds: result.lastDocIds,
                         lastItem: result.lastItem,
                         pendingProposal: null
                     });
@@ -1463,6 +1489,7 @@ Format:
                     lastUserMessage: text,
                     lastBotMessage: saved.confirmationText,
                     lastDocId: saved.lastDocId,
+                    lastDocIds: saved.lastDocIds,
                     lastItem: saved.lastItem,
                     pendingProposal: null
                 });
