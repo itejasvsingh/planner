@@ -454,7 +454,7 @@ export function reminderText(b: FriendBalance): string {
     lines.push(`${e.amount > 0 ? '•' : '−'} ${title}${when ? ` (${when})` : ''} ₹${fmt(Math.abs(e.amount))}${cashback}`);
   }
   if (b.open.length > entries.length) lines.push(`+ ${b.open.length - entries.length} more`);
-  lines.push('Whenever you get a chance, thanks!');
+  lines.push('Whenever you can, thanks! — Sent via Align');
   return lines.join('\n');
 }
 
