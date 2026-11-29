@@ -477,27 +477,37 @@ async function processReceiptImage(imageId: string, senderPhone: string) {
         const arrayBuffer = await imageReq.arrayBuffer();
         const imageBuffer = Buffer.from(arrayBuffer);
         const base64Image = imageBuffer.toString('base64');
+        const mimeType = (imageReq.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
 
         console.log("✅ Image downloaded! Analyzing with Gemini...");
 
-        // 4. Send to Gemini with constrained parameters for rapid JSON generation
+        // 4. Send to Gemini: handle both receipts/expenses and schedule/timetable/event-list images
         const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+        const { now, today } = getKolkataDate();
 
-        const prompt = `You are a financial extraction assistant. Analyze this receipt image and extract the vendor name and total amount.
-        Categorize the spend into exactly one of: Food & Dining, Groceries, Transport, Shopping, Bills & Recharge, Home & Help, Health, Education, Entertainment, Gifts, Other. (Swiggy/Zomato → Food & Dining, Uber/Ola → Transport, maid/cook → Home & Help, recharge/electricity → Bills & Recharge.) Use Other if none fit. Do not use hashtags.
-        Respond ONLY with a valid, raw JSON object. Do not include markdown formatting or backticks.
-        Format: {"title": "Vendor Name", "amount": 125.50, "category": "Food & Dining"}`;
+        const prompt = `You are an assistant for a personal planner & expense tracker. Today is ${today}.
+Analyze this image. It may be EITHER:
+1. A receipt/bill/payment screenshot -> extract ONE expense.
+2. A schedule, timetable, calendar, or event table (e.g. exam/placement drive dates, meetings, appointments) -> extract ALL rows/events as tasks.
+
+Respond ONLY with a valid, raw JSON object (no markdown, no backticks):
+- For a receipt/expense:
+  {"kind":"expense","title":"Vendor Name","amount":125.50,"category":"Food & Dining"}
+  Category must be one of: Food & Dining, Groceries, Transport, Shopping, Bills & Recharge, Home & Help, Health, Education, Entertainment, Gifts, Other.
+- For a schedule/event list/table:
+  {"kind":"schedule","tasks":[{"title":"Event name (include status like Confirmed/Tentative if shown)","dueDate":"YYYY-MM-DD","dueTime":null}]}
+  Convert dates like DD-MM-YYYY or DD/MM/YYYY strictly to YYYY-MM-DD. Include every row.`;
 
         const imagePart = {
             inlineData: {
                 data: base64Image,
-                mimeType: "image/jpeg" // Meta generally provides JPEGs
+                mimeType: mimeType.startsWith('image/') ? mimeType : 'image/jpeg'
             }
         };
 
-        const result = await generateWithGemini(genAI, [prompt, imagePart], { temperature: 0.0, maxOutputTokens: 150 });
+        const result = await generateWithGemini(genAI, [prompt, imagePart], { temperature: 0.0, maxOutputTokens: 2048 });
         const responseText = result.response.text();
-        
+
         let extractedData: any = null;
         try {
             const match = responseText.match(/\{[\s\S]*\}/);
@@ -506,10 +516,39 @@ async function processReceiptImage(imageId: string, senderPhone: string) {
             extractedData = null;
         }
 
+        if (extractedData?.kind === 'schedule' && Array.isArray(extractedData.tasks) && extractedData.tasks.length > 0) {
+            const taskItems = extractedData.tasks
+                .filter((t: any) => t && t.title)
+                .map((t: any) => ({
+                    type: 'task',
+                    title: String(t.title).trim(),
+                    dueDate: /^d{4}-d{2}-d{2}$/.test(String(t.dueDate || '')) ? String(t.dueDate) : today,
+                    dueTime: t.dueTime || null,
+                    category: '#General',
+                }));
+
+            if (taskItems.length > 0) {
+                const saved = await persistExtractedItems(taskItems, senderPhone, today, now);
+                if (saved) {
+                    await Promise.all([
+                        Promise.all(saved.savePromises),
+                        sendWhatsAppTextMessage(senderPhone, saved.confirmationText)
+                    ]);
+                    await updateSession(senderPhone, {
+                        lastUserMessage: '[schedule image]',
+                        lastBotMessage: saved.confirmationText,
+                        lastDocId: saved.lastDocId,
+                        lastItem: saved.lastItem,
+                    });
+                    return;
+                }
+            }
+        }
+
         if (!extractedData || !extractedData.amount || isNaN(parseFloat(extractedData.amount))) {
             await sendWhatsAppTextMessage(
                 senderPhone,
-                "⚠️ Couldn't detect a clear expense amount from this receipt. Please send a clearer picture or type the expense."
+                "⚠️ Couldn't detect an expense or schedule from this image. Please send a clearer picture or type it out."
             );
             return;
         }
@@ -517,13 +556,8 @@ async function processReceiptImage(imageId: string, senderPhone: string) {
         // 🔒 Apply the Smart Guardrails here!
         const finalCategory = applySmartTags(extractedData.title, extractedData.category);
 
-        // 5. Format Date and Save to Firebase concurrently with WhatsApp notification
-        const now = new Date();
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-
         const newItem = {
-            ownerId: senderPhone, // Matches the WhatsApp number to their Align profile
+            ownerId: senderPhone,
             type: 'expense',
             title: extractedData.title || 'Unknown Expense',
             amount: parseFloat(extractedData.amount) || 0,
@@ -531,10 +565,9 @@ async function processReceiptImage(imageId: string, senderPhone: string) {
             category: finalCategory,
             tags: [finalCategory],
             splits: [],
-            createdAt: now.toISOString() 
+            createdAt: now.toISOString()
         };
 
-        // Decoupled concurrent persistence and WhatsApp delivery
         await Promise.all([
             db.collection('planner_items').add(newItem).then(() => {
                 console.log(`✅ Saved to Firebase: ${newItem.title} for ₹${newItem.amount}`);
