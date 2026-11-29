@@ -13,6 +13,7 @@ import { Tabs } from 'expo-router';
 import { expandQuickAdd } from '@/lib/quick-add-state';
 import { flushPendingSms } from '@/lib/sms-import';
 import { startGmailAutoSync } from '@/lib/gmail-connect';
+import { useShowInvest, useShowWallet } from '@/lib/display-prefs';
 import { Calendar, CreditCard, ListTodo, TrendingUp, Wallet } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -39,6 +40,8 @@ export default function TabsLayout() {
   useEffect(() => startGmailAutoSync(), []);
   const { isDark } = useTheme();
   const c = isDark ? Colors.dark : Colors.light;
+  const showWallet = useShowWallet();
+  const showInvest = useShowInvest();
   const insets = useSafeAreaInsets();
   const webSab = useWebSafeAreaBottom();
   // On web, react-native-safe-area-context often returns bottom=0;
@@ -112,12 +115,14 @@ export default function TabsLayout() {
           tabBarIcon: ({ focused }) => <TabIcon Icon={Wallet} focused={focused} /> 
         }} />
         <Tabs.Screen name="wallet" options={{ 
+          href: showWallet ? undefined : null,
           title: 'Wallet', 
           tabBarLabel: 'Wallet', 
           tabBarLabelStyle: { fontWeight: '600' },
           tabBarIcon: ({ focused }) => <TabIcon Icon={CreditCard} focused={focused} /> 
         }} />
         <Tabs.Screen name="invest" options={{ 
+          href: showInvest ? undefined : null,
           title: 'Invest', 
           tabBarLabel: 'Invest', 
           tabBarLabelStyle: { fontWeight: '600' },
