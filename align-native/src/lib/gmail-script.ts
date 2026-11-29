@@ -16,11 +16,9 @@ export const BANK_DOMAINS = [
   'bankofindia.bank.in', 'idbibank.co.in', 'idbi.bank.in', 'rblbank.com', 'rbl.bank.in', 'bandhanbank.com',
   'bandhan.bank.in', 'iob.in', 'iob.bank.in', 'indianbank.in', 'indianbank.bank.in', 'sc.com', 'hsbc.co.in',
   'citi.com', 'dbs.com', 'americanexpress.com', 'getonecard.app', 'jupiter.money', 'fi.money', 'dcbbank.com',
-  'dcb.bank.in', 'dcbbank.bank.in',
+  'dcb.bank.in', 'dcbbank.bank.in', 'bank.in',
 ];
 
-const AMOUNT_RE = /(?:rs\.?|inr|₹)[.:\s]*[\d,]+/i;
-const BANK_VERB_RE = /\b(debited|credited|withdrawn|deducted|transferred|charged|spent|deposited|paid)\b/i;
 const OTP_OR_FAILED_RE = /\b(otp|one.time.pass|verification code|declined|failed|unsuccessful|insufficient (?:bal|balance|funds))\b/i;
 const PROMO_RE = /\b(pre-?approved|apply now|limited time|exclusive offer|cashback offer|unsubscribe)\b/i;
 
@@ -28,8 +26,6 @@ const PROMO_RE = /\b(pre-?approved|apply now|limited time|exclusive offer|cashba
 export function looksLikeBankEmail(subject: string, body: string): boolean {
   const text = `${subject}\n${body.slice(0, 2000)}`;
   if (OTP_OR_FAILED_RE.test(text)) return false;
-  if (!AMOUNT_RE.test(text)) return false;
-  if (!BANK_VERB_RE.test(text)) return false;
   if (PROMO_RE.test(text)) return false;
   return true;
 }
@@ -49,16 +45,12 @@ const ALIGN_LINK = ${JSON.stringify(link)};
 const BANKS = ${JSON.stringify(BANK_DOMAINS)};
 
 const FIRST_RUN_DAYS = 30;
-const AMOUNT_RE = /(?:rs\\.?|inr|₹)[.:\\s]*[\\d,]+/i;
-const BANK_VERB_RE = /\\b(debited|credited|withdrawn|deducted|transferred|charged|spent|deposited|paid)\\b/i;
 const OTP_OR_FAILED_RE = /\\b(otp|one.time.pass|verification code|declined|failed|unsuccessful|insufficient (?:bal|balance|funds))\\b/i;
 const PROMO_RE = /\\b(pre-?approved|apply now|limited time|exclusive offer|cashback offer|unsubscribe)\\b/i;
 
 function looksLikeBankEmail(subject, body) {
   const sample = subject + '\\n' + body.slice(0, 2000);
   if (OTP_OR_FAILED_RE.test(sample)) return false;
-  if (!AMOUNT_RE.test(sample)) return false;
-  if (!BANK_VERB_RE.test(sample)) return false;
   if (PROMO_RE.test(sample)) return false;
   return true;
 }
