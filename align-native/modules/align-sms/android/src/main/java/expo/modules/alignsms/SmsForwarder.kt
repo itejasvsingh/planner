@@ -41,6 +41,12 @@ internal object SmsForwarder {
     RegexOption.IGNORE_CASE
   )
 
+  // Bill due / overdue reminders / upcoming auto-debit / collect requests — not completed transactions
+  private val dueOrReminder = Regex(
+    "\\b(ignore if (already )?paid|disregard if paid|has an overdue|min(imum)?\\s*due|total\\s*due|amount\\s*due|pay\\s+(the\\s+)?(min|total|amount|now)|please\\s+pay|will\\s+be\\s+debited|auto-?debit\\s+(on|scheduled)|collect\\s+request|requesting\\s+money)\\b",
+    RegexOption.IGNORE_CASE
+  )
+
   // Promotional / marketing phrases that signal a non-transactional message
   private val promo = Regex(
     "\\b(offer|cashback|reward|discount|win|congratulations|lucky|voucher|click|visit|shop now|limited time|exclusive|pre-?approved|apply now|avail now|loan up to)\\b",
@@ -105,6 +111,7 @@ internal object SmsForwarder {
    */
   fun looksLikeTransaction(text: String): Boolean {
     if (otpOrFailed.containsMatchIn(text)) return false
+    if (dueOrReminder.containsMatchIn(text)) return false
     if (!amount.containsMatchIn(text)) return false
     val isPromo = promo.containsMatchIn(text)
     if (balance.containsMatchIn(text)) return !isPromo
