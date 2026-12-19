@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -13,14 +14,16 @@ import { whenSignedIn } from '@/lib/firebase';
 import { useCategoryConfig } from '@/lib/use-category-config';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
 import { Pressable } from '@/components/ui/pressable';
+import SegmentedControl from '@/components/SegmentedControl';
 import { Text } from '@/components/ui/text';
 import ScreenHeader from '@/components/ScreenHeader';
 import TransactionSheet from '@/components/TransactionSheet';
-import CardsAccounts from '@/components/finance/CardsAccounts';
 import NeedsAttention from '@/components/finance/NeedsAttention';
 import WalletSummary from '@/components/finance/WalletSummary';
 import StatementsCard from '@/components/finance/StatementsCard';
 import UnreadMessages from '@/components/finance/UnreadMessages';
+import CardSheet from '@/components/finance/CardSheet';
+import type { CardSummary } from '@/lib/gmail-connect';
 
 /**
  * Wallet: net worth, credit cards (dues, overdue), bank accounts with their trend and details, and the bills coming up.
@@ -38,9 +41,36 @@ export default function WalletScreen() {
   if (refreshing && !loading) setRefreshing(false);
   const [editing, setEditing] = useState<any>(null);
   const [tab, setTab] = useState<'cards' | 'accounts' | 'statements'>('cards');
+
+  const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+  const ago = (ms: number) => {
+    const mins = Math.round((Date.now() - ms) / 60000);
+    if (mins < 2) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    const h = Math.round(mins / 60);
+    if (h < 24) return `${h} h ago`;
+    return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [messagesOpen, setMessagesOpen] = useState(false);
+
+  // Remember the last tab on this device (AsyncStorage, wrapped in try/catch)
+  useEffect(() => {
+    const loadTab = async () => {
+      try {
+        const saved = await AsyncStorage.getItem('@align_wallet_tab');
+        if (saved === 'cards' || saved === 'accounts' || saved === 'statements') setTab(saved);
+      } catch { /* ignore storage errors */ }
+    };
+    loadTab();
+  }, []);
+
+  const openTab = (next: 'cards' | 'accounts' | 'statements') => {
+    setTab(next);
+    try { void AsyncStorage.setItem('@align_wallet_tab', next); } catch { /* ignore storage errors */ }
+  };
+  const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
 
   useEffect(() => {
     whenSignedIn(() => {
@@ -85,19 +115,63 @@ export default function WalletScreen() {
           <WalletSummary
             cards={(adjusted?.cards || []) as any}
             accounts={(adjusted?.accounts || []) as any}
-            onCardPress={() => setTab('cards')}
-            onAccountPress={() => setTab('accounts')}
+            onCardPress={() => openTab('cards')}
+            onAccountPress={() => openTab('accounts')}
           />
           <NeedsAttention
             items={items}
             cardDues={(adjusted?.cards || []) as any}
-            onOpenCards={() => setTab('cards')}
-            onOpenStatements={() => setTab('statements')}
+            onOpenCards={() => openTab('cards')}
+            onOpenStatements={() => openTab('statements')}
           />
           <View style={{ height: 16 }} />
-          <CardsAccounts phone={phone} items={items} onOpenSettings={() => router.push('/settings/gmail')} onEditTransaction={setEditing} />
-          <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
-          <UnreadMessages />
+          <SegmentedControl tabs={['Cards', 'Accounts', 'Statements']} activeTab={tab} onTabChange={(next) => openTab(next as 'cards' | 'accounts' | 'statements')} />
+          {tab === 'cards' && (
+            <View>
+              {adjusted?.cards.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No cards yet. Add one to track dues.</Text>
+                </View>
+              ) : (
+                adjusted?.cards.map((card) => (
+                  <Pressable
+                    key={card.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${card.issuerName || 'Card'} outstanding ${inr(card.outstanding)}`}
+                    onPress={() => { setSheetCard(card); }}
+                    hitSlop={8}
+                    style={[styles.tabRow, { borderBottomColor: c.border }]}
+                  >
+                    <View style={styles.tabRowInner}>
+                      <Text style={[styles.tabRowTitle, { color: c.text }]}>{card.issuerName || 'Card'}</Text>
+                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{card.outstanding > 0 ? inr(card.outstanding) : 'Paid'}</Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </View>
+          )}
+          {tab === 'accounts' && (
+            <View>
+              {adjusted?.accounts.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No bank accounts yet.</Text>
+                </View>
+              ) : (
+                adjusted?.accounts.map((a) => (
+                  <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={`${a.bankName} ${a.last4 || ''} balance ${inr(a.balance)}`} hitSlop={8} style={[styles.tabRow, { borderBottomColor: c.border }]}>
+                    <View style={styles.tabRowInner}>
+                      <Text style={[styles.tabRowTitle, { color: c.text }]}>{a.bankName}{a.last4 ? ` ••${a.last4}` : ''}</Text>
+                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{inr(a.balance)}{a.at ? ` · updated ${ago(a.at)}` : ''}</Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </View>
+          )}
+          {tab === 'statements' && (
+            <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
+          )}
         </View>
       </ScrollView>
 
@@ -167,4 +241,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  tabRowInner: { flex: 1 },
+  tabRowTitle: { fontSize: 15, fontWeight: '700' },
+  tabRowSub: { fontSize: 12, marginTop: 2 },
+  empty: { padding: 28, alignItems: 'center', gap: 10 },
 });
