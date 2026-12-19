@@ -70,8 +70,8 @@ Respond ONLY with a valid, raw JSON object (no markdown, no backticks):
 
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
-      generationConfig: { temperature: 0.0, maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } } as any,
+      model: 'gemini-3.6-flash',
+      generationConfig: { temperature: 0.0, maxOutputTokens: 2048 },
     });
     const result = await model.generateContent([prompt, { inlineData: { data: base64, mimeType } }]);
     const responseText = result.response.text();

@@ -367,7 +367,7 @@ function getPhoneVariants(phone: string | null): string[] {
 // ==========================================
 // GEMINI MULTI-MODEL DISPATCHER WITH WARM CACHE
 // ==========================================
-let cachedWorkingConfig: { model: string; apiVersion?: string } | null = { model: "gemini-2.5-flash" };
+let cachedWorkingConfig: { model: string; apiVersion?: string } | null = { model: "gemini-3.6-flash" };
 
 async function generateWithGemini(
     genAI: GoogleGenerativeAI, 
@@ -377,13 +377,12 @@ async function generateWithGemini(
     // gemini-2.5 models spend output tokens on hidden thinking, which cut the JSON off; extraction needs none
     const generationConfigFor = (modelName: string) => config ? ({
         temperature: config.temperature ?? 0.1,
-        maxOutputTokens: config.maxOutputTokens ?? 150,
+        maxOutputTokens: config.maxOutputTokens ?? 1024,
         ...(modelName.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     } as any) : undefined;
     const candidateConfigs: { model: string; apiVersion?: string }[] = [
-        { model: "gemini-2.5-flash" },
-        { model: "gemini-2.0-flash" },
-        { model: "gemini-1.5-flash" },
+        { model: "gemini-3.6-flash" },
+        { model: "gemini-3.5-flash-lite" },
         { model: "gemini-flash-latest" },
         { model: "gemini-flash-lite-latest" },
     ];
@@ -951,7 +950,7 @@ Keep the response punchy, helpful, and under 3 sentences. Do not mention JSON or
     let finalAnswer = "";
     if (genAI) {
         try {
-            const answerResult = await generateWithGemini(genAI, answerPrompt, { temperature: 0.2, maxOutputTokens: 250 });
+            const answerResult = await generateWithGemini(genAI, answerPrompt, { temperature: 0.2, maxOutputTokens: 1024 });
             finalAnswer = answerResult.response.text().trim();
         } catch (err) {
             console.warn("⚠️ Gemini query answer failed, generating direct summary:", err);

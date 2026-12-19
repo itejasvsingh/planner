@@ -2,7 +2,7 @@
  * The quick-add prompt and Gemini settings, shared by /api/parse and the accuracy evaluation
  * (scripts/eval-categorize), so what is measured is exactly what the app sends.
  */
-export const PARSE_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+export const PARSE_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 export const PARSE_GENERATION_CONFIG = { responseMimeType: 'application/json' } as const;
 
 export function buildParsePrompt(text: string, today: string): string {

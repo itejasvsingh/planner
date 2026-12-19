@@ -41,7 +41,7 @@ async function parseWithGemini(text: string): Promise<ParsedTransaction | null> 
   if (!apiKey) return null;
   try {
     const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.6-flash',
       generationConfig: { responseMimeType: 'application/json', temperature: 0 },
     });
     const prompt = `Extract the completed bank/UPI/card transaction from this SMS. If it is not a completed debit or credit
