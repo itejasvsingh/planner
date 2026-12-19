@@ -683,6 +683,7 @@ async function callNvidiaNim(messages: { role: string; content: string }[]): Pro
             temperature: 0.2,
             max_tokens: 1024,
             stream: false,
+            response_format: { type: 'json_object' },
             chat_template_kwargs: { enable_thinking: false },
         }),
         signal: AbortSignal.timeout(10000),
@@ -693,6 +694,19 @@ async function callNvidiaNim(messages: { role: string; content: string }[]): Pro
     }
     const data = await res.json();
     return String(data.choices?.[0]?.message?.content || '');
+}
+
+/**
+ * Extract a raw JSON object from a model's reply.
+ * Strips <think>...</think> blocks and markdown code fences, then grabs the first { ... }.
+ */
+function extractJsonBlock(text: string): string | null {
+    let cleaned = text
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/```(?:json)?\s*\n([\s\S]*?)\n```/gi, '$1')
+        .replace(/```([\s\S]*?)```/gi, '$1');
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    return match ? match[0] : null;
 }
 
 /**
@@ -1211,7 +1225,7 @@ function parseHeuristically(text: string, today: string, now: Date) {
     }
 
     // 3. Expense detection
-    const isExpense = /debited|spent|paid|bought|buy|sent|deducted|cost|bill|food|groceries|coffee|lunch|dinner|uber|auto|swiggy|zomato/i.test(lower);
+    const isExpense = /debited|spent|spend|paid|bought|buy|sent|deducted|cost|bill|food|groceries|coffee|lunch|dinner|uber|auto|swiggy|zomato/i.test(lower);
     const isIncome = /salary|credited|received|bonus|earned|deposit/i.test(lower);
     const amountMatch = text.match(/(?:₹|rs\.?|inr|\$)\s*([\d,]+\.?\d*)/i) || text.match(/([\d,]+\.?\d*)\s*(?:INR|Rs|bucks|dollars)/i) || text.match(/\b(\d+)\s*(?:on|for)\b/i);
 
@@ -1693,14 +1707,14 @@ Format:
         if (llm) {
             provider = llm.provider;
             aiMs = llm.aiMs;
-            const match = llm.text.match(/\{[\\s\\S]*\}/);
-            if (match) {
-                try { parsed = JSON.parse(match[0]); } catch { parsed = null; }
+            const rawJson = extractJsonBlock(llm.text);
+            if (rawJson) {
+                try { parsed = JSON.parse(rawJson); } catch { parsed = null; }
             }
-        }
-        if (!parsed) {
-            console.warn("⚠️ AI parse failed, using fallback heuristics");
-            parsed = parseHeuristically(text, today, now);
+            if (!parsed) {
+                console.warn("⚠️ AI parse failed, using fallback heuristics. Raw output:", llm.text.slice(0, 200));
+                parsed = parseHeuristically(text, today, now);
+            }
         }
 
         // A. Handle INTAKE (Reminders, Tasks, Expenses - Single or Multiple)
