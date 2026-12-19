@@ -7,14 +7,12 @@ import { usePhone } from '@/lib/phone-context';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import { refreshCards, useCards } from '@/lib/cards-store';
 import { adjustBalances } from '@/lib/account-balances';
-import { upcomingPayments } from '@/lib/upcoming';
-import { cardTitle } from '@/lib/card-format';
 import { useCategoryConfig } from '@/lib/use-category-config';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
 import ScreenHeader from '@/components/ScreenHeader';
 import TransactionSheet from '@/components/TransactionSheet';
 import CardsAccounts from '@/components/finance/CardsAccounts';
-import UpcomingPayments from '@/components/finance/UpcomingPayments';
+import NeedsAttention from '@/components/finance/NeedsAttention';
 import WalletSummary from '@/components/finance/WalletSummary';
 import StatementsCard from '@/components/finance/StatementsCard';
 import UnreadMessages from '@/components/finance/UnreadMessages';
@@ -37,11 +35,6 @@ export default function WalletScreen() {
   const [tab, setTab] = useState<'cards' | 'accounts' | 'statements'>('cards');
 
   const adjusted = useMemo(() => (cardData ? adjustBalances(cardData.accounts || [], cardData.cards || [], items) : null), [cardData, items]);
-  // Card dues use what's owed now; card reminder tasks aren't listed separately, so a card never shows twice
-  const upcoming = useMemo(
-    () => upcomingPayments(items as any, (adjusted?.cards || []).map(k => ({ title: cardTitle(k), dueDate: k.dueDate, outstanding: k.outstanding, hidden: k.hidden, status: k.status })), new Date(), 14),
-    [items, adjusted],
-  );
 
   // Same as editing in Money: a changed category teaches Align that merchant's category
   const save = async (updates: any) => {
@@ -73,7 +66,12 @@ export default function WalletScreen() {
             onCardPress={() => setTab('cards')}
             onAccountPress={() => setTab('accounts')}
           />
-          <UpcomingPayments rows={upcoming} />
+          <NeedsAttention
+            items={items}
+            cardDues={(adjusted?.cards || []) as any}
+            onOpenCards={() => setTab('cards')}
+            onOpenStatements={() => setTab('statements')}
+          />
           <View style={{ height: 16 }} />
           <CardsAccounts phone={phone} items={items} onOpenSettings={() => router.push('/settings/gmail')} onEditTransaction={setEditing} />
           <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
