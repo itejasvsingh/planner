@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PARSE_GENERATION_CONFIG, PARSE_MODELS } from './parsePrompt';
 
 /**
@@ -42,15 +42,24 @@ export async function callAnthropic(prompt: string, model = ANTHROPIC_MODEL, api
 }
 
 async function callGemini(prompt: string) {
-  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY || '';
-  const genAI = new GoogleGenerativeAI(key);
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY || '';
+  const ai = new GoogleGenAI({ apiKey });
   let last: unknown;
   for (const model of PARSE_MODELS) {
     try {
-      const r = await genAI.getGenerativeModel({ model, generationConfig: PARSE_GENERATION_CONFIG }).generateContent(prompt);
-      const u = r.response.usageMetadata;
-      return { text: r.response.text(), model, inputTokens: u?.promptTokenCount || 0, outputTokens: u?.candidatesTokenCount || 0 };
+      const r = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          ...PARSE_GENERATION_CONFIG,
+          abortSignal: AbortSignal.timeout(10_000),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const u = r.usageMetadata;
+      return { text: r.text || '', model, inputTokens: u?.promptTokenCount || 0, outputTokens: u?.candidatesTokenCount || 0 };
     } catch (e) {
+      console.warn(`gemini (${model}) failed:`, (e as Error)?.message?.slice(0, 160));
       last = e;
     }
   }
@@ -67,6 +76,7 @@ export async function generateJson(prompt: string, usable: (json: any) => boolea
       const r = provider === 'anthropic' ? { ...(await callAnthropic(prompt)), model: ANTHROPIC_MODEL } : await callGemini(prompt);
       const json = extractJson(r.text);
       if (json && usable(json)) return { json, provider, model: r.model };
+      console.warn(`${provider} (${r.model}) returned unusable JSON:`, r.text.slice(0, 160));
     } catch (e) {
       console.warn(`${provider} failed:`, (e as Error)?.message?.slice(0, 160));
     }
