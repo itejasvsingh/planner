@@ -207,27 +207,10 @@ export default function LoginScreen() {
         </View>
 
         {mode === 'pin' ? (
-          <>
+          <View style={styles.formContainer}>
             {linking && firebaseUser?.email ? (
               <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>Signed in as {firebaseUser.email}</Text>
             ) : null}
-            <Text style={[styles.inputLabel, { color: theme.text }]}>Phone Number</Text>
-            <TextInput
-              accessibilityLabel="Phone number"
-              value={phoneInput}
-              onChangeText={(t) => {
-                setPhoneInput(t);
-                if (error) setError(null);
-              }}
-              placeholder="e.g. 8130595547"
-              placeholderTextColor={theme.textSecondary}
-              keyboardType="phone-pad"
-              autoComplete="tel"
-              autoFocus
-              style={inputStyle}
-            />
-            <Text style={[styles.inputLabel, { color: theme.text }]}>PIN</Text>
-          <View style={styles.formContainer}>
             <Text style={[styles.inputLabel, { color: theme.text }]}>Account PIN</Text>
             <TextInput
               accessibilityLabel="Account PIN"
@@ -237,7 +220,6 @@ export default function LoginScreen() {
                 setPin(digits);
                 if (error) setError(null);
               }}
-              onSubmitEditing={() => void submitPin()}
               placeholder="••••"
               placeholderTextColor={theme.textSecondary}
               keyboardType="number-pad"
@@ -255,9 +237,8 @@ export default function LoginScreen() {
               </Pressable>
             </View>
           </View>
-          </>
         ) : (
-          <>
+          <View style={styles.formContainer}>
             {mode === 'email' ? (
               <>
                 <Text style={[styles.inputLabel, { color: theme.text }]}>Email</Text>
@@ -298,8 +279,9 @@ export default function LoginScreen() {
               </>
             )}
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-          </>
-                            )}
+            <PrimaryButton theme={theme} label="Send code" busy={busy} onPress={() => void requestCode()} />
+          </View>
+        )}
       </KeyboardAvoidingView>
     </View>
   );
