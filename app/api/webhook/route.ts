@@ -128,10 +128,8 @@ export async function POST(req: Request) {
                     }
                     // ROUTE C: Handle Voice Notes / Audio
                     else if (message.type === 'audio') {
-                        const audioId = message.audio.id;
-                        const mimeType = message.audio.mime_type;
-                        console.log(`🎙️ Voice note from ${senderPhone}. ID: ${audioId}`);
-                        await processAudioMessage(audioId, senderPhone, mimeType);
+                        console.log(`🎙️ Voice note from ${senderPhone}. ID: ${message.audio?.id}`);
+                        await processAudioMessage(message, senderPhone);
                     }
                     // ROUTE D: Handle Interactive Button Replies
                     else if (message.type === 'interactive') {
@@ -664,6 +662,179 @@ async function updateSession(senderPhone: string, data: {
 }
 
 // ==========================================
+// NVIDIA NIM PRIMARY LLM WITH GEMINI-3.5-FLASH-LITE FALLBACK
+// ==========================================
+const NVIDIA_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const GEMINI_LITE_MODEL = 'gemini-3.5-flash-lite';
+
+async function callNvidiaNim(messages: { role: string; content: string }[]): Promise<string> {
+    const apiKey = process.env.NVIDIA_API_KEY;
+    if (!apiKey) throw new Error('NVIDIA_API_KEY is not set');
+    const res = await fetch(NVIDIA_URL, {
+        method: 'POST',
+        headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            model: NVIDIA_MODEL,
+            messages,
+            temperature: 0.2,
+            max_tokens: 1024,
+            stream: false,
+            chat_template_kwargs: { enable_thinking: false },
+        }),
+        signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`NVIDIA NIM ${res.status}: ${errBody.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    return String(data.choices?.[0]?.message?.content || '');
+}
+
+/**
+ * Single LLM call for the WhatsApp text pipeline.
+ * Primary: NVIDIA NIM (nemotron-3.5-lightning-30b-a3b), 10s timeout.
+ * Fallback: gemini-3.5-flash-lite (never gemini-3.6-flash by default).
+ * Returns { text, provider, aiMs } or null when every provider fails.
+ */
+async function generateChat(
+    messages: { role: string; content: string }[],
+    opts?: { temperature?: number; maxOutputTokens?: number }
+): Promise<{ text: string; provider: string; aiMs: number } | null> {
+    const t0 = Date.now();
+    if (process.env.NVIDIA_API_KEY) {
+        try {
+            const text = await callNvidiaNim(messages);
+            if (text) {
+                return { text, provider: NVIDIA_MODEL, aiMs: Date.now() - t0 };
+            }
+        } catch (err) {
+            console.warn('⚠️ NVIDIA NIM failed, falling back to gemini-3.5-flash-lite:', (err as Error)?.message?.slice(0, 200));
+        }
+    }
+    try {
+        const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
+        if (!GEMINI_API_KEY) throw new Error('No Gemini API key for fallback');
+        const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+        const model = genAI.getGenerativeModel({
+            model: GEMINI_LITE_MODEL,
+            generationConfig: {
+                temperature: opts?.temperature ?? 0.2,
+                maxOutputTokens: opts?.maxOutputTokens ?? 1024,
+            },
+        });
+        const contents = messages.map((m) => m.content).join('\n\n');
+        const result = await model.generateContent(contents);
+        const text = String(result.response.text() || '').trim();
+        return { text, provider: GEMINI_LITE_MODEL, aiMs: Date.now() - t0 };
+    } catch (err) {
+        console.warn('⚠️ Gemini-3.5-flash-lite fallback failed:', (err as Error)?.message?.slice(0, 200));
+        return null;
+    }
+}
+
+/**
+ * Capped Firestore context: open tasks + last 30 days of expenses/income.
+ * Never loads the full planner_items collection.
+ */
+async function fetchCappedContext(senderPhone: string, today: string) {
+    const t0 = Date.now();
+    const variants = getPhoneVariants(senderPhone);
+    const variantsOrPhone = variants.length > 0 ? variants : [senderPhone];
+    const [taskSnap, financeSnap] = await Promise.all([
+        db.collection('planner_items')
+            .where('ownerId', 'in', variantsOrPhone)
+            .where('type', '==', 'task')
+            .get(),
+        db.collection('planner_items')
+            .where('ownerId', 'in', variantsOrPhone)
+            .where('type', 'in', ['expense', 'income'])
+            .get(),
+    ]);
+    const taskDocs = taskSnap.docs.map((d) => d.data());
+    const financeDocs = financeSnap.docs.map((d) => d.data());
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().slice(0, 10);
+    const pendingTasks = taskDocs
+        .filter((i: any) => i.type === 'task' && i.done !== true)
+        .slice(0, 20)
+        .map((i: any) => ({
+            title: i.title,
+            dueDate: i.dueDate,
+            dueTime: i.dueTime || i.reminderTime,
+            category: i.category,
+        }));
+    const monthlyFinances = financeDocs
+        .filter((i: any) => i.date && i.date >= thirtyDaysAgoStr)
+        .slice(0, 50)
+        .map((i: any) => ({
+            type: i.type,
+            title: i.title,
+            amount: i.amount,
+            date: i.date,
+            category: i.category,
+        }));
+    console.log(`⏱ contextMs=${Date.now() - t0} (tasks=${pendingTasks.length}, finances=${monthlyFinances.length})`);
+    return { pendingTasks, monthlyFinances };
+}
+
+/**
+ * Transcribe a WhatsApp voice note binary buffer.
+ * Primary: Groq whisper-large-v3-turbo via FormData (when GROQ_API_KEY is set).
+ * Fallback: gemini-3.5-flash-lite with inline base64 audio.
+ * Returns the transcript, or '' when transcription fails.
+ */
+async function transcribeWhatsAppAudio(buffer: Buffer, mimeType: string): Promise<string> {
+    const t0 = Date.now();
+    const cleanMime = mimeType.split(';')[0].trim() || 'audio/ogg';
+    const GROQ_KEY = process.env.GROQ_API_KEY;
+    if (GROQ_KEY) {
+        try {
+            const form = new FormData();
+            form.set('file', new Blob([new Uint8Array(buffer)], { type: cleanMime }), 'voice.ogg');
+            form.set('model', 'whisper-large-v3-turbo');
+            const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${GROQ_KEY}` },
+                body: form,
+                signal: AbortSignal.timeout(10000),
+            });
+            if (!res.ok) throw new Error(`Groq ${res.status}`);
+            const data = await res.json();
+            const transcript = String(data?.text || '').trim();
+            console.log(`⏱ transcribeMs=${Date.now() - t0} provider=groq/whisper-large-v3-turbo bytes=${buffer.byteLength}`);
+            return transcript;
+        } catch (err) {
+            console.warn('⚠️ Groq transcription failed, falling back to gemini-3.5-flash-lite:', (err as Error)?.message?.slice(0, 200));
+        }
+    }
+    try {
+        const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
+        if (!GEMINI_API_KEY) throw new Error('No Gemini API key for transcription fallback');
+        const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+        const model = genAI.getGenerativeModel({
+            model: GEMINI_LITE_MODEL,
+            generationConfig: { temperature: 0.0, maxOutputTokens: 2048 },
+        });
+        const result = await model.generateContent([
+            'Transcribe this audio exactly as spoken. Return ONLY the transcript text, no quotes, no explanation, no markdown.',
+            { inlineData: { data: buffer.toString('base64'), mimeType: cleanMime } },
+        ]);
+        const transcript = String(result.response.text() || '').trim();
+        console.log(`⏱ transcribeMs=${Date.now() - t0} provider=gemini-3.5-flash-lite bytes=${buffer.byteLength}`);
+        return transcript;
+    } catch (err) {
+        console.log(`⏱ transcribeMs=${Date.now() - t0} provider=failed`);
+        return '';
+    }
+}
+
+// ==========================================
 // GENERALIZED ITEM PERSISTENCE ENGINE
 // Saves extracted tasks, reminders, and expenses directly to Firestore
 // ==========================================
@@ -899,21 +1070,39 @@ async function processInteractiveMessage(interactive: any, senderPhone: string) 
 }
 
 async function handleConversationalQuery(genAI: GoogleGenerativeAI | null, text: string, senderPhone: string, session?: any) {
+    const t0 = Date.now();
     console.log(`Intent: QUERY/CONVERSATION -> Fetching context for "${text.slice(0, 50)}" from ${senderPhone}...`);
 
     const { today, currentDayName } = getKolkataDate();
     const currentMonth = today.substring(0, 7);
 
+    // Cap the Firestore query: open tasks + last 30 days of expenses/income (not the entire collection)
     const variants = getPhoneVariants(senderPhone);
-    const snapshot = await db.collection('planner_items')
-        .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
-        .get();
+    const variantsOrPhone = variants.length > 0 ? variants : [senderPhone];
 
-    const allDocs = snapshot.docs.map(doc => doc.data());
+    const [taskSnap, financeSnap] = await Promise.all([
+        db.collection('planner_items')
+            .where('ownerId', 'in', variantsOrPhone)
+            .where('type', '==', 'task')
+            .get(),
+        db.collection('planner_items')
+            .where('ownerId', 'in', variantsOrPhone)
+            .where('type', 'in', ['expense', 'income'])
+            .get(),
+    ]);
 
-    // 1. Pending tasks and upcoming reminders
-    const pendingTasks = allDocs
-        .filter((i: any) => i.type === 'task' && !i.done)
+    const taskDocs = taskSnap.docs.map(d => d.data());
+    const financeDocs = financeSnap.docs.map(d => d.data());
+
+    // 30-day cutoff
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().slice(0, 10);
+
+    // Pending tasks (open only)
+    const pendingTasks = taskDocs
+        .filter((i: any) => i.type === 'task' && i.done !== true)
+        .slice(0, 20)
         .map((i: any) => ({
             title: i.title,
             dueDate: i.dueDate,
@@ -921,9 +1110,10 @@ async function handleConversationalQuery(genAI: GoogleGenerativeAI | null, text:
             category: i.category
         }));
 
-    // 2. Transactions for this month
-    const monthlyFinances = allDocs
-        .filter((i: any) => (i.type === 'expense' || i.type === 'income') && i.date && i.date.startsWith(currentMonth))
+    // Last 30 days of expenses/income
+    const monthlyFinances = financeDocs
+        .filter((i: any) => i.date && i.date >= thirtyDaysAgoStr)
+        .slice(0, 50)
         .map((i: any) => ({
             type: i.type,
             title: i.title,
@@ -932,10 +1122,13 @@ async function handleConversationalQuery(genAI: GoogleGenerativeAI | null, text:
             category: i.category
         }));
 
+    const contextMs = Date.now() - t0;
+    console.log(`⏱ contextMs=${contextMs} (tasks=${pendingTasks.length}, finances=${monthlyFinances.length})`);
+
     const answerPrompt = `You are "Align", a friendly, concise, and intelligent personal assistant on WhatsApp.
 Today is: ${today} (${currentDayName}).
 User's upcoming tasks & reminders: ${JSON.stringify(pendingTasks)}
-User's financial transactions this month: ${JSON.stringify(monthlyFinances)}
+User's recent financial transactions (last 30 days): ${JSON.stringify(monthlyFinances)}
 ${session?.lastBotMessage ? `Your previous reply to the user was: "${session.lastBotMessage}"` : ''}
 
 User message: "${text}"
@@ -949,9 +1142,11 @@ Keep the response punchy, helpful, and under 3 sentences. Do not mention JSON or
 
     let finalAnswer = "";
     if (genAI) {
+        const replyT0 = Date.now();
         try {
             const answerResult = await generateWithGemini(genAI, answerPrompt, { temperature: 0.2, maxOutputTokens: 1024 });
             finalAnswer = answerResult.response.text().trim();
+            console.log(`⏱ replyMs=${Date.now() - replyT0}`);
         } catch (err) {
             console.warn("⚠️ Gemini query answer failed, generating direct summary:", err);
         }
@@ -974,11 +1169,15 @@ Keep the response punchy, helpful, and under 3 sentences. Do not mention JSON or
     }
 
     if (finalAnswer) {
-        await sendWhatsAppTextMessage(senderPhone, finalAnswer);
-        await updateSession(senderPhone, {
-            lastUserMessage: text,
-            lastBotMessage: finalAnswer
-        });
+        const sendT0 = Date.now();
+        await Promise.all([
+            sendWhatsAppTextMessage(senderPhone, finalAnswer),
+            updateSession(senderPhone, {
+                lastUserMessage: text,
+                lastBotMessage: finalAnswer
+            })
+        ]);
+        console.log(`⏱ sendMs=${Date.now() - sendT0} totalMs=${Date.now() - t0}`);
     }
 }
 
@@ -1082,11 +1281,11 @@ function parseHeuristically(text: string, today: string, now: Date) {
 // GENERALIZED NATURAL LANGUAGE & MULTI-MESSAGE PROCESSOR
 // Reads any message format, decides first what it is, and extracts all details
 // ==========================================
-async function processTextQuery(text: string, senderPhone: string) {
+async function processTextQuery(text: string, senderPhone: string, replyPrefix?: string) {
+    const t0 = Date.now();
+    const sendReply = (bodyText: string) =>
+        sendWhatsAppTextMessage(senderPhone, replyPrefix ? `${replyPrefix}\n\n${bodyText}` : bodyText);
     try {
-        const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
-        console.log('Gemini Key length:', GEMINI_API_KEY ? GEMINI_API_KEY.length : 0);
-const genAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
         const { now, today, currentTime, currentDayName } = getKolkataDate();
 
         // 1. Fetch short-term session memory for this user
@@ -1103,12 +1302,27 @@ console.log('Session fetched:', !!sessionSnap);
 
         const trimmedText = text.trim().toLowerCase();
 
+        // ==========================================
+        // ZERO-AI FAST PATH: Simple greetings — no Gemini, no Firestore queries
+        // ==========================================
+        const isGreeting = /^(hi|hello|hey|hola|namaste|good\s+(morning|afternoon|evening)|start|help)$/i.test(trimmedText);
+        if (isGreeting) {
+            const greetingReply = "👋 Hey there! I'm Align, your personal AI planner and financial assistant.\n\nYou can:\n• Log expenses: *\"Spent 250 on lunch\"*\n• Set reminders: *\"Remind me to call John at 5pm\"*\n• Check schedule: *\"What are my tasks today?\"*";
+            const startMs = Date.now();
+            await Promise.all([
+                sendReply(greetingReply),
+                updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: greetingReply })
+            ]);
+            console.log(`⚡ Greeting fast-path: totalMs=${Date.now() - startMs} provider=none aiMs=0`);
+            return;
+        }
+
         // "buy batteries" / "remember to buy milk 60": saved on the Buy later list
         if (looksLikeBuy(text)) {
             const { title, price } = parseBuyText(text);
             await db.collection('planner_items').add({ ownerId: senderPhone, type: 'buy', title, price, done: false, createdDate: today, createdAt: now.toISOString() });
             const confirmText = `🛒 Added *${title}*${price ? ` (₹${price.toLocaleString('en-IN')})` : ''} to your Buy later list. Open Align to set a reminder or a shop.`;
-            await sendWhatsAppTextMessage(senderPhone, confirmText);
+            await sendReply(confirmText);
             await updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: confirmText });
             return;
         }
@@ -1119,13 +1333,13 @@ console.log('Session fetched:', !!sessionSnap);
                 ? session.lastDocIds
                 : session?.lastDocId ? [String(session.lastDocId)] : [];
             if (!ids.length) {
-                await sendWhatsAppTextMessage(senderPhone, "Nothing recent to undo.");
+                await sendReply("Nothing recent to undo.");
                 return;
             }
             await Promise.all(ids.map(id => db.collection('planner_items').doc(String(id)).delete().catch(() => {})));
             const undoMsg = `🗑️ Undid ${ids.length === 1 ? 'that last entry' : `${ids.length} items from your last message`}.`;
             await Promise.all([
-                sendWhatsAppTextMessage(senderPhone, undoMsg),
+                sendReply(undoMsg),
                 updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: undoMsg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
             ]);
             return;
@@ -1143,13 +1357,13 @@ console.log('Session fetched:', !!sessionSnap);
                 .get();
             const toDelete = snap.docs.filter(d => d.data()?.type === 'task');
             if (toDelete.length === 0) {
-                await sendWhatsAppTextMessage(senderPhone, `No reminders found for *${formatFriendlyDate(targetDate)}*.`);
+                await sendReply(`No reminders found for *${formatFriendlyDate(targetDate)}*.`);
                 return;
             }
             await Promise.all(toDelete.map(d => d.ref.delete()));
             const msg = `🗑️ Removed ${toDelete.length} reminder${toDelete.length === 1 ? '' : 's'} for *${formatFriendlyDate(targetDate)}*.`;
             await Promise.all([
-                sendWhatsAppTextMessage(senderPhone, msg),
+                sendReply(msg),
                 updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: msg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
             ]);
             return;
@@ -1173,8 +1387,8 @@ console.log('Session fetched:', !!sessionSnap);
                     await Promise.all([
                         Promise.all(result.savePromises),
                         buttons 
-                            ? sendWhatsAppInteractiveButtons(senderPhone, result.confirmationText, buttons)
-                            : sendWhatsAppTextMessage(senderPhone, result.confirmationText)
+                            ? sendWhatsAppInteractiveButtons(senderPhone, replyPrefix ? `${replyPrefix}\n\n${result.confirmationText}` : result.confirmationText, buttons)
+                            : sendReply(result.confirmationText)
                     ]);
 
                     await updateSession(senderPhone, {
@@ -1195,7 +1409,7 @@ console.log('Session fetched:', !!sessionSnap);
                 const dateFormatted = formatFriendlyDate(item.dueDate || item.date || today, item.dueTime);
                 const confirmationText = `✅ All set! *${item.title}* is already on your agenda for *${dateFormatted}*. Let me know if you need to change anything!`;
 
-                await sendWhatsAppTextMessage(senderPhone, confirmationText);
+                await sendReply(confirmationText);
                 await updateSession(senderPhone, {
                     lastUserMessage: text,
                     lastBotMessage: confirmationText
@@ -1209,7 +1423,7 @@ console.log('Session fetched:', !!sessionSnap);
         if (isNoChange) {
             const title = session?.lastItem?.title || "your reminder";
             const confirmMsg = `✅ Locked in! No changes made to *${title}*.`;
-            await sendWhatsAppTextMessage(senderPhone, confirmMsg);
+            await sendReply(confirmMsg);
             await updateSession(senderPhone, {
                 lastUserMessage: text,
                 lastBotMessage: confirmMsg
@@ -1240,7 +1454,7 @@ console.log('Session fetched:', !!sessionSnap);
             const confirmMsg = `⏰ Done! I'll remind you 1 hour before (*${alertTime} hrs*) for *${itemTitle}*.`;
             await Promise.all([
                 db.collection('planner_items').doc(session.lastDocId).update({ reminderTime: alertTime }),
-                sendWhatsAppTextMessage(senderPhone, confirmMsg)
+                sendReply(confirmMsg)
             ]);
 
             await updateSession(senderPhone, {
@@ -1263,7 +1477,7 @@ console.log('Session fetched:', !!sessionSnap);
             const confirmMsg = `📅 Moved to tomorrow (*${dateFormatted}*) for *${itemTitle}*!`;
             await Promise.all([
                 db.collection('planner_items').doc(session.lastDocId).update({ dueDate: tomorrowStr }),
-                sendWhatsAppTextMessage(senderPhone, confirmMsg)
+                sendReply(confirmMsg)
             ]);
 
             await updateSession(senderPhone, {
@@ -1299,7 +1513,7 @@ console.log('Session fetched:', !!sessionSnap);
                     db.collection('user_sessions').doc(senderPhone).set({ dailySummaryTime: formattedTime, dailySummaryEnabled: true }, { merge: true })
                 ]);
                 const displayTime = `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
-                await sendWhatsAppTextMessage(senderPhone, `⏰ Daily summary time set to *${displayTime}* (${formattedTime})! You'll receive your wrap-up then.`);
+                await sendReply(`⏰ Daily summary time set to *${displayTime}* (${formattedTime})! You'll receive your wrap-up then.`);
                 return;
             }
         }
@@ -1313,7 +1527,7 @@ console.log('Session fetched:', !!sessionSnap);
                 db.collection('planner_settings').doc(`preferences_${senderPhone}`).set({ dailySummaryEnabled: enable }, { merge: true }),
                 db.collection('user_sessions').doc(senderPhone).set({ dailySummaryEnabled: enable }, { merge: true })
             ]);
-            await sendWhatsAppTextMessage(senderPhone, enable 
+            await sendReply(enable 
                 ? `✅ WhatsApp Daily Summary turned *ON*. You will receive your daily spend & task wrap-up!`
                 : `⏸️ WhatsApp Daily Summary turned *OFF*. You will no longer receive automated daily summaries.`
             );
@@ -1329,7 +1543,7 @@ console.log('Session fetched:', !!sessionSnap);
                 db.collection('planner_settings').doc(`preferences_${senderPhone}`).set({ autoPushEnabled: enable }, { merge: true }),
                 db.collection('user_sessions').doc(senderPhone).set({ autoPushEnabled: enable }, { merge: true })
             ]);
-            await sendWhatsAppTextMessage(senderPhone, enable 
+            await sendReply(enable 
                 ? `✅ Task Rollover turned *ON*. Incomplete tasks will automatically advance to tomorrow's agenda at 12:00 AM midnight!`
                 : `⏸️ Task Rollover turned *OFF*. Incomplete tasks will stay on their original scheduled date.`
             );
@@ -1347,7 +1561,7 @@ console.log('Session fetched:', !!sessionSnap);
 
             if (fromDateKey && toDateKey) {
                 if (fromDateKey === toDateKey) {
-                    await sendWhatsAppTextMessage(senderPhone, `ℹ️ The source date and target date are the same (*${fromDateKey}*). Tasks are already on that date!`);
+                    await sendReply(`ℹ️ The source date and target date are the same (*${fromDateKey}*). Tasks are already on that date!`);
                     return;
                 }
 
@@ -1364,7 +1578,7 @@ console.log('Session fetched:', !!sessionSnap);
                 });
 
                 if (tasksToMove.length === 0) {
-                    await sendWhatsAppTextMessage(senderPhone, `ℹ️ No tasks found scheduled on *${rawFrom}* (${fromDateKey}) to move.`);
+                    await sendReply(`ℹ️ No tasks found scheduled on *${rawFrom}* (${fromDateKey}) to move.`);
                     return;
                 }
 
@@ -1387,7 +1601,7 @@ console.log('Session fetched:', !!sessionSnap);
                 const extraNote = movedTitles.length > 8 ? `\n  _...and ${movedTitles.length - 8} more_` : '';
 
                 const replyMsg = `✅ Moved *${tasksToMove.length} task(s)* from ${fromDateKey} to *${toDateKey}*:\n${taskLines}${extraNote}`;
-                await sendWhatsAppTextMessage(senderPhone, replyMsg);
+                await sendReply(replyMsg);
 
                 await updateSession(senderPhone, {
                     lastUserMessage: text,
@@ -1397,13 +1611,20 @@ console.log('Session fetched:', !!sessionSnap);
             }
         }
 
-        // 3. Generalized Multi-Intent AI Intake Engine
-        const prompt = `You are "Align", an elite personal planning and financial assistant on WhatsApp.
-Today's date is: ${today} (${currentDayName}).
-Current time is: ${currentTime} (IST).
+        // 3. Single LLM call: decide intent + extract items + answer, all in one turn.
+        // Capped Firestore context (open tasks + last 30 days of expenses) is included so
+        // QUERY / CONVERSATION can be answered without a second LLM call.
+        const { pendingTasks, monthlyFinances } = await fetchCappedContext(senderPhone, today);
 
-${session?.lastBotMessage ? `Previous conversation turn:\nAlign previously said: "${session.lastBotMessage}"` : ''}
+        const prompt = `You are "Align", a friendly, concise, and intelligent personal assistant on WhatsApp.
+Today's date is: ${today} (${currentDayName}). Current time is: ${currentTime} (IST).
+
+${session?.lastBotMessage ? `Previous conversation turn:
+Align previously said: "${session.lastBotMessage}"` : ''}
 ${session?.lastItem ? `Last logged item: ${JSON.stringify({ id: session.lastDocId, title: session.lastItem.title, date: session.lastItem.dueDate || session.lastItem.date, time: session.lastItem.dueTime })}` : ''}
+
+User's upcoming tasks & reminders: ${JSON.stringify(pendingTasks)}
+User's recent financial transactions (last 30 days): ${JSON.stringify(monthlyFinances)}
 
 Current User message:
 "${text}"
@@ -1427,9 +1648,9 @@ DECISION STEP (Decide first what this message is):
    - Never answer that something is "already set" or "already logged": the user may have deleted it. A message with an actionable item is always INTAKE.
    - CRITICAL: When the user forwards an announcement or assignment with a deadline, DO NOT ask if they want to add it. Immediately extract it as a task so it is added directly to their planner!
 2. "UPDATE_LAST": The user wants to adjust, reschedule, or correct the previous item (e.g., "actually make it 9am", "make it 500", "change date to tomorrow").
-3. "QUERY": The user is asking a question about their schedule, pending tasks, deadlines, reminders, expenses, budget, or financial summary.
+3. "QUERY": The user is asking a question about their schedule, pending tasks, deadlines, reminders, expenses, budget, or financial summary. Answer DIRECTLY using the task and transaction context above, in the "reply" field.
 4. "DELETE": The user wants to delete/remove/clear tasks or reminders (by date like today/tomorrow, or by title).
-5. "CONVERSATION": Casual greeting, thank you, or general chat with no task, expense, delete, or question. NEVER claim you added, updated, or deleted anything in CONVERSATION.
+5. "CONVERSATION": Casual greeting, thank you, or general chat with no task, expense, delete, or question. NEVER claim you added, updated, or deleted anything in CONVERSATION. Greet warmly in the "reply" field.
 
 EXTRACTION RULES FOR "INTAKE":
 Extract every detected expense or reminder into the "items" array:
@@ -1459,26 +1680,26 @@ EXTRACTION RULES FOR "UPDATE_LAST":
 Respond ONLY with a valid raw JSON object. Do not include markdown formatting or backticks.
 Format:
 {
-  "intent": "INTAKE" | "UPDATE_LAST" | "QUERY" | "CONVERSATION",
+  "intent": "INTAKE" | "UPDATE_LAST" | "QUERY" | "DELETE" | "CONVERSATION",
   "items": [ ... ], // Array of extracted expenses and/or tasks (empty if not INTAKE)
   "update": { "dueDate": "...", "dueTime": "...", "title": "...", "reply": "..." }, // only for UPDATE_LAST
-  "reply": "string" // reply message for CONVERSATION or UPDATE_LAST
+  "reply": "string" // your direct answer for QUERY / CONVERSATION, or confirmation for UPDATE_LAST
 }`;
-
+        const aiT0 = Date.now();
+        let provider = 'none';
+        let aiMs = 0;
         let parsed: any = null;
-        if (genAI) {
-            try {
-                const result = await generateWithGemini(genAI, prompt, { temperature: 0.0, maxOutputTokens: 800 });
-                const responseText = result.response.text();
-                const match = responseText.match(/\{[\s\S]*\}/);
-                if (match) parsed = JSON.parse(match[0]);
-            } catch (aiErr) {
-                console.warn("⚠️ Gemini AI parse failed in webhook, using fallback heuristics:", aiErr);
-                parsed = null;
+        const llm = await generateChat([{ role: 'user', content: prompt }], { temperature: 0.0, maxOutputTokens: 900 });
+        if (llm) {
+            provider = llm.provider;
+            aiMs = llm.aiMs;
+            const match = llm.text.match(/\{[\\s\\S]*\}/);
+            if (match) {
+                try { parsed = JSON.parse(match[0]); } catch { parsed = null; }
             }
         }
-
         if (!parsed) {
+            console.warn("⚠️ AI parse failed, using fallback heuristics");
             parsed = parseHeuristically(text, today, now);
         }
 
@@ -1505,8 +1726,8 @@ Format:
                 await Promise.all([
                     Promise.all(saved.savePromises),
                     buttons 
-                        ? sendWhatsAppInteractiveButtons(senderPhone, saved.confirmationText, buttons)
-                        : sendWhatsAppTextMessage(senderPhone, saved.confirmationText)
+                        ? sendWhatsAppInteractiveButtons(senderPhone, replyPrefix ? `${replyPrefix}\n\n${saved.confirmationText}` : saved.confirmationText, buttons)
+                        : sendReply(saved.confirmationText)
                 ]);
 
                 await updateSession(senderPhone, {
@@ -1517,11 +1738,11 @@ Format:
                     lastItem: saved.lastItem,
                     pendingProposal: null
                 });
+                console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
                 return;
             }
         }
-
-                // A2. Handle DELETE (natural-language delete by date or title)
+        // A2. Handle DELETE (natural-language delete by date or title)
         if (parsed?.intent === 'DELETE') {
             const variants = getPhoneVariants(senderPhone);
             const snap = await db.collection('planner_items')
@@ -1537,15 +1758,17 @@ Format:
                 return Boolean(targetDate || titleQuery);
             });
             if (toDelete.length === 0) {
-                await sendWhatsAppTextMessage(senderPhone, "Couldn't find any matching reminders to remove.");
+                await sendReply("Couldn't find any matching reminders to remove.");
+                console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
                 return;
             }
             await Promise.all(toDelete.map(d => d.ref.delete()));
             const msg = `🗑️ Removed ${toDelete.length} reminder${toDelete.length === 1 ? '' : 's'}${targetDate ? ` for *${formatFriendlyDate(targetDate)}*` : ''}.`;
             await Promise.all([
-                sendWhatsAppTextMessage(senderPhone, msg),
+                sendReply(msg),
                 updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: msg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
             ]);
+            console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
             return;
         }
 
@@ -1567,18 +1790,41 @@ Format:
             }
 
             const replyMsg = updateData.reply || parsed?.reply || "✅ Updated!";
-            await sendWhatsAppTextMessage(senderPhone, replyMsg);
+            await sendReply(replyMsg);
 
             await updateSession(senderPhone, {
                 lastUserMessage: text,
                 lastBotMessage: replyMsg,
                 lastItem: { ...session.lastItem, ...updates }
             });
+            console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
             return;
         }
 
-        // C. Handle QUERY or CONVERSATION or FALLBACK
-        await handleConversationalQuery(genAI, text, senderPhone, session);
+        // C. Handle QUERY or CONVERSATION or FALLBACK — answered by the SAME LLM call via parsed.reply
+        let finalAnswer = parsed?.reply || null;
+        if (!finalAnswer) {
+            if (/task|schedule|agenda|todo|to-do|reminder/i.test(text)) {
+                if (pendingTasks.length === 0) {
+                    finalAnswer = "🎉 You have no pending tasks on your agenda right now! Everything is caught up.";
+                } else {
+                    const list = pendingTasks.slice(0, 5).map((t: any, idx: number) => `${idx + 1}. ${t.title}${t.dueTime ? ` (${t.dueTime})` : ''}`).join('\n');
+                    finalAnswer = `📋 *Your Upcoming Tasks:*\n${list}\n\nType any message to add more!`;
+                }
+            } else if (/spent|expense|spending|cost|money|budget|financ/i.test(text)) {
+                const total = monthlyFinances.filter((f: any) => f.type === 'expense').reduce((s: number, f: any) => s + (parseFloat(f.amount) || 0), 0);
+                finalAnswer = `💰 *Monthly Spending:* You've spent *₹${total}* this month across ${monthlyFinances.length} transactions.`;
+            } else {
+                finalAnswer = "👋 Hi! I'm Align. You can log expenses (e.g. *\"Spent 200 on lunch\"*), set reminders (e.g. *\"Remind me at 5pm to study\"*), or check your tasks!";
+            }
+        }
+
+        await sendReply(finalAnswer);
+        await updateSession(senderPhone, {
+            lastUserMessage: text,
+            lastBotMessage: finalAnswer
+        });
+        console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
 
     } catch (err: any) {
         console.error("❌ processTextQuery failure:", err);
@@ -1586,140 +1832,63 @@ Format:
         const replyMsg = isQuota
             ? "⏳ I'm experiencing high AI traffic right now. Please try again in 30-60 seconds, or use direct commands like 'what are my tasks today' or 'bought coffee 50'!"
             : "⚠️ Sorry, I had trouble processing that right now. Please try again in a moment!";
-        await sendWhatsAppTextMessage(senderPhone, replyMsg);
+        await sendReply(replyMsg);
     }
 }
 
 // ==========================================
 // 5. META API AUDIO / VOICE NOTE PROCESSOR (Single-Pass Multimodal)
 // ==========================================
-async function processAudioMessage(audioId: string, senderPhone: string, mimeType?: string) {
+async function processAudioMessage(message: any, senderPhone: string) {
+    const t0 = Date.now();
     if (!API_TOKEN) throw new Error("Missing Meta API Token");
-    const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
-    if (!GEMINI_API_KEY) throw new Error("Missing Gemini API Token (GEMINI_API_KEY or GOOGLE_API_KEY)");
+    const audio = message.audio || {};
+    const audioId = audio.id;
+    if (!audioId) {
+        console.log(`🎙️ Voice note from ${senderPhone} with no audio id`);
+        await sendWhatsAppTextMessage(senderPhone, "Couldn't hear that voice note clearly. Try sending it again or typing it.");
+        return;
+    }
 
     try {
-        const { now, today, currentTime, currentDayName } = getKolkataDate();
+        let downloadUrl: string | null = null;
+        if (audio.url) {
+            downloadUrl = audio.url;
+        } else {
+            const metaRes = await fetch(`https://graph.facebook.com/v21.0/${audioId}`, {
+                headers: { 'Authorization': `Bearer ${API_TOKEN}` },
+                signal: AbortSignal.timeout(10000),
+            });
+            if (!metaRes.ok) throw new Error("Failed to get audio URL from Meta");
+            const meta = await metaRes.json();
+            downloadUrl = meta.url || null;
+        }
+        if (!downloadUrl) throw new Error("No audio download URL");
 
-        // 1. Ask Meta for the secure download URL
-        const metaUrlReq = await fetch(`https://graph.facebook.com/v21.0/${audioId}`, {
-            method: 'GET',
-            headers: { 'Authorization': `Bearer ${API_TOKEN}` }
+        const audioRes = await fetch(downloadUrl, {
+            headers: { 'Authorization': `Bearer ${API_TOKEN}` },
+            signal: AbortSignal.timeout(10000),
         });
+        if (!audioRes.ok) throw new Error("Failed to download audio binary");
+        const buffer = Buffer.from(await audioRes.arrayBuffer());
+        const cleanMimeType = (audio.mime_type || 'audio/ogg').split(';')[0].trim();
 
-        if (!metaUrlReq.ok) throw new Error("Failed to get audio URL from Meta");
-        const { url: downloadUrl } = await metaUrlReq.json();
+        console.log(`🎙️ Audio downloaded from ${senderPhone} (${buffer.byteLength} bytes, ${cleanMimeType})`);
 
-        // 2. Download audio binary
-        const audioReq = await fetch(downloadUrl, {
-            method: 'GET',
-            headers: { 'Authorization': `Bearer ${API_TOKEN}` }
-        });
-
-        if (!audioReq.ok) throw new Error("Failed to download audio binary");
-
-        // 3. Convert to Base64
-        const arrayBuffer = await audioReq.arrayBuffer();
-        const base64Audio = Buffer.from(arrayBuffer).toString('base64');
-        const cleanMimeType = (mimeType || 'audio/ogg').split(';')[0].trim();
-
-        console.log(`🎙️ Audio downloaded (${arrayBuffer.byteLength} bytes)! Single-pass multimodal extraction with Gemini...`);
-
-        // 4. Send audio directly to Gemini with constrained parameters (single roundtrip)
-        const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
-        const prompt = `You are "Align", an elite personal planning and financial assistant on WhatsApp.
-Listen to this audio carefully and determine what it contains:
-Today's date is: ${today} (${currentDayName}). Current time is: ${currentTime}.
-
-DECISION STEP:
-1. "INTAKE": The user is logging one or more items:
-   - An expense (e.g., "spent 500 on dinner", "bought coffee for 150")
-   - A reminder/task (e.g., "remind me to call John at 5pm", "doctor appointment on Monday 8am", "submit presentation before Monday 8am")
-2. "QUERY": The user is asking a question (e.g. "how much did I spend?", "what are my reminders for tomorrow?").
-3. "inaudible": Audio is silent, background noise, or unclear.
-
-Respond ONLY with a valid raw JSON object. Do not include markdown formatting or backticks.
-Format:
-{
-  "intent": "INTAKE" | "QUERY" | "inaudible",
-  "items": [
-    // If expense:
-    { "type": "expense", "title": "Vendor or item name", "amount": 100, "category": "Food & Dining" | "Groceries" | "Transport" | "Shopping" | "Bills & Recharge" | "Home & Help" | "Health" | "Education" | "Entertainment" | "Gifts" | "Other" },
-    // If task:
-    { "type": "task", "title": "Actionable task title", "dueDate": "YYYY-MM-DD", "dueTime": "HH:mm" | null, "category": "#Academics" | "#Work" | "#Personal" | "#Health" | "#General" }
-  ],
-  "question": "verbatim user question if QUERY"
-}`;
-
-        const audioPart = {
-            inlineData: {
-                data: base64Audio,
-                mimeType: cleanMimeType
-            }
-        };
-
-        const result = await generateWithGemini(genAI, [prompt, audioPart], { temperature: 0.0, maxOutputTokens: 300 });
-        const responseText = result.response.text();
-        
-        let parsed: any = null;
-        try {
-            const match = responseText.match(/\{[\s\S]*\}/);
-            if (match) parsed = JSON.parse(match[0]);
-        } catch {
-            parsed = null;
-        }
-
-        // Process any extracted items (voice expense or voice reminder)
-        const itemsToProcess: any[] = [];
-        if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
-            itemsToProcess.push(...parsed.items);
-        } else if (parsed?.type === 'task' || parsed?.intent === 'REMINDER') {
-            itemsToProcess.push({ ...parsed, type: 'task' });
-        } else if (parsed?.type === 'expense' || parsed?.intent === 'EXPENSE') {
-            itemsToProcess.push({ ...parsed, type: 'expense' });
-        }
-
-        if (itemsToProcess.length > 0) {
-            const saved = await persistExtractedItems(itemsToProcess, senderPhone, today, now);
-            if (saved) {
-                const buttons = (saved.hasTask && saved.lastDocId) ? [
-                    { id: `1h_before|${saved.lastDocId}`, title: "Remind 1h before" },
-                    { id: `keep|${saved.lastDocId}`, title: "Nothing to change" },
-                    { id: `tomorrow|${saved.lastDocId}`, title: "Tomorrow" }
-                ] : null;
-
-                // Concurrent Firestore batch save + WhatsApp message dispatch
-                await Promise.all([
-                    Promise.all(saved.savePromises),
-                    buttons 
-                        ? sendWhatsAppInteractiveButtons(senderPhone, saved.confirmationText, buttons)
-                        : sendWhatsAppTextMessage(senderPhone, saved.confirmationText)
-                ]);
-
-                await updateSession(senderPhone, {
-                    lastUserMessage: "[Voice Note]",
-                    lastBotMessage: saved.confirmationText,
-                    lastDocId: saved.lastDocId,
-                    lastItem: saved.lastItem,
-                    pendingProposal: null
-                });
-                return;
-            }
-        }
-
-        // Voice Query
-        if (parsed?.intent === 'QUERY' || parsed?.question) {
-            const questionText = parsed.question || "what is my schedule?";
-            console.log(`🎙️ Voice question: "${questionText}"`);
-            await processTextQuery(questionText, senderPhone);
+        const transcript = await transcribeWhatsAppAudio(buffer, cleanMimeType);
+        if (!transcript) {
+            await sendWhatsAppTextMessage(senderPhone, "Couldn't hear that voice note clearly. Try sending it again or typing it.");
+            console.log(`⏱ totalMs=${Date.now() - t0} provider=voice`);
             return;
         }
 
-        // Inaudible or unclear
-        await sendWhatsAppTextMessage(senderPhone, "⚠️ Couldn't clearly detect an expense or reminder in that voice note. Please try again or send a text!");
-
+        console.log(`🎤 Voice transcript from ${senderPhone}: "${transcript}"`);
+        // Pass the transcript into the exact same text-handling pipeline as a typed
+        // message, and show what was heard at the top of the WhatsApp reply.
+        await processTextQuery(transcript, senderPhone, `🎤 "${transcript}"`);
+        console.log(`⏱ totalMs=${Date.now() - t0} provider=voice`);
     } catch (err: any) {
         console.error("❌ processAudioMessage error:", err);
-        await sendWhatsAppTextMessage(senderPhone, "⚠️ Couldn't process that voice note right now. Please try again or type your expense/reminder.");
+        await sendWhatsAppTextMessage(senderPhone, "Couldn't hear that voice note clearly. Try sending it again or typing it.");
     }
 }
