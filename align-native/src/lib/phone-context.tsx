@@ -21,6 +21,8 @@ type PhoneContextValue = {
   needsPhoneSetup: boolean;
   /** The number used last on this device, to prefill the sign-in form. */
   lastPhone: string | null;
+  /** Sign in with a locally verified phone (PIN login) without a server call. */
+  loginWithLocalPhone: (phone: string) => void;
   /** Sends a 6-digit code on WhatsApp. `template` false means it only arrives after messaging Align once. */
   sendCode: (raw: string) => Promise<({ ok: true; template: boolean }) | { ok: false; message: string; whatsappUnavailable?: boolean }>;
   /** Checks the code: signs in with the number, or links it to the signed-in Google account. */
@@ -69,6 +71,18 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       setPhone(null);
       setNeedsPhoneSetup(false);
       return;
+    }
+    // For anonymous users (PIN login), preserve the saved phone from localStorage
+    // so reloads don't kick the user back to the login screen.
+    if (user.isAnonymous) {
+      const saved = await getItem(PHONE_KEY);
+      if (saved) {
+        await setItem(VERIFIED_PHONE_KEY, saved);
+        setLastPhone(saved);
+        setPhone(saved);
+        setNeedsPhoneSetup(false);
+        return;
+      }
     }
     let verified: string | null = null;
     try {
@@ -202,9 +216,18 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     setNeedsPhoneSetup(false);
   }, []);
 
+  /** Sign in with a locally verified phone (PIN login) without a server call. */
+  const loginWithLocalPhone = useCallback((phoneNumber: string) => {
+    setPhone(phoneNumber);
+    setNeedsPhoneSetup(false);
+    try { setItem(PHONE_KEY, phoneNumber); } catch {}
+    try { setItem(VERIFIED_PHONE_KEY, phoneNumber); } catch {}
+    setLastPhone(phoneNumber);
+  }, []);
+
   const value = useMemo(
-    () => ({ ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout }),
-    [ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout],
+    () => ({ ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout, loginWithLocalPhone }),
+    [ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout, loginWithLocalPhone],
   );
 
   return <PhoneContext.Provider value={value}>{children}</PhoneContext.Provider>;
