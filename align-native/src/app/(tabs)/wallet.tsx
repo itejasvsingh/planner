@@ -1,23 +1,33 @@
-import { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CreditCard } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Colors } from '@/constants/theme';
+import { Colors, Radius, Type } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import { refreshCards, useCards } from '@/lib/cards-store';
 import { adjustBalances } from '@/lib/account-balances';
-import { upcomingPayments } from '@/lib/upcoming';
-import { cardTitle } from '@/lib/card-format';
+import { refreshBalances } from '@/lib/balance-refresh';
+import { unreadMessages } from '@/lib/account-data';
+import { whenSignedIn } from '@/lib/firebase';
+import { editCard } from '@/lib/gmail-connect';
+import { gmailStatements, type StatementLists } from '@/lib/gmail-connect';
+import { cardStrip, cardTitle } from '@/lib/card-format';
 import { useCategoryConfig } from '@/lib/use-category-config';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
+import { Pressable } from '@/components/ui/pressable';
+import SegmentedControl from '@/components/SegmentedControl';
+import { Text } from '@/components/ui/text';
 import ScreenHeader from '@/components/ScreenHeader';
 import TransactionSheet from '@/components/TransactionSheet';
-import CardsAccounts from '@/components/finance/CardsAccounts';
-import UpcomingPayments from '@/components/finance/UpcomingPayments';
+import NeedsAttention from '@/components/finance/NeedsAttention';
 import WalletSummary from '@/components/finance/WalletSummary';
 import StatementsCard from '@/components/finance/StatementsCard';
 import UnreadMessages from '@/components/finance/UnreadMessages';
+import CardSheet from '@/components/finance/CardSheet';
+import type { CardSummary } from '@/lib/gmail-connect';
 
 /**
  * Wallet: net worth, credit cards (dues, overdue), bank accounts with their trend and details, and the bills coming up.
@@ -34,13 +44,60 @@ export default function WalletScreen() {
   const [refreshing, setRefreshing] = useState(false);
   if (refreshing && !loading) setRefreshing(false);
   const [editing, setEditing] = useState<any>(null);
+  const [tab, setTab] = useState<'cards' | 'accounts' | 'statements'>('cards');
+
+  const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+  const ago = (ms: number) => {
+    const mins = Math.round((Date.now() - ms) / 60000);
+    if (mins < 2) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    const h = Math.round(mins / 60);
+    if (h < 24) return `${h} h ago`;
+    return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  };
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+
+  // Remember the last tab on this device (AsyncStorage, wrapped in try/catch)
+  useEffect(() => {
+    const loadTab = async () => {
+      try {
+        const saved = await AsyncStorage.getItem('@align_wallet_tab');
+        if (saved === 'cards' || saved === 'accounts' || saved === 'statements') setTab(saved);
+      } catch { /* ignore storage errors */ }
+    };
+    loadTab();
+  }, []);
+
+  const openTab = (next: 'cards' | 'accounts' | 'statements') => {
+    setTab(next);
+    try { void AsyncStorage.setItem('@align_wallet_tab', next); } catch { /* ignore storage errors */ }
+  };
+  const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
+  const [cardBusy, setCardBusy] = useState<string | null>(null);
+
+  const runCard = async (key: string, fn: () => Promise<unknown>) => {
+    setCardBusy(key);
+    try {
+      await fn();
+      await refreshCards(phone);
+    } catch { /* ignore */ }
+    finally { setCardBusy(null); }
+  };
+
+  const [stmtLists, setStmtLists] = useState<StatementLists | null>(null);
+  useEffect(() => {
+    gmailStatements().then(setStmtLists).catch(() => setStmtLists(null));
+  }, []);
+
+  useEffect(() => {
+    whenSignedIn(() => {
+      unreadMessages().then((items) => setUnreadCount(items.length)).catch(() => setUnreadCount(0));
+    });
+  }, []);
 
   const adjusted = useMemo(() => (cardData ? adjustBalances(cardData.accounts || [], cardData.cards || [], items) : null), [cardData, items]);
-  // Card dues use what's owed now; card reminder tasks aren't listed separately, so a card never shows twice
-  const upcoming = useMemo(
-    () => upcomingPayments(items as any, (adjusted?.cards || []).map(k => ({ title: cardTitle(k), dueDate: k.dueDate, outstanding: k.outstanding, hidden: k.hidden, status: k.status })), new Date(), 14),
-    [items, adjusted],
-  );
 
   // Same as editing in Money: a changed category teaches Align that merchant's category
   const save = async (updates: any) => {
@@ -62,19 +119,193 @@ export default function WalletScreen() {
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); refresh(); }} />}
       >
-        <ScreenHeader title="Wallet" subtitle="Net worth, cards and bank accounts" />
+        <ScreenHeader
+          title="Wallet"
+          subtitle="Net worth, cards and bank accounts"
+          actions={
+            <Pressable accessibilityRole="button" accessibilityLabel="Menu" onPress={() => setMenuOpen(true)} hitSlop={8} style={styles.menuButton}>
+              <Text style={{ color: c.accent, fontWeight: '700', fontSize: 20 }}>…</Text>
+            </Pressable>
+          }
+        />
         <View style={{ paddingHorizontal: 16, width: '100%', maxWidth: 720, alignSelf: 'center' }}>
           {/* Only when a statement needs its PDF password: it needs you, so it comes first */}
           <StatementsCard section="pending" items={items} cards={cardData?.cards || []} onCardsChanged={() => void refreshCards(phone)} />
-          <WalletSummary cards={(adjusted?.cards || []) as any} accounts={(adjusted?.accounts || []) as any} />
-          <UpcomingPayments rows={upcoming} />
+          <WalletSummary
+            cards={(adjusted?.cards || []) as any}
+            accounts={(adjusted?.accounts || []) as any}
+            onCardPress={() => openTab('cards')}
+            onAccountPress={() => openTab('accounts')}
+          />
+          <NeedsAttention
+            items={items}
+            cardDues={(adjusted?.cards || []) as any}
+            onOpenCards={() => openTab('cards')}
+            onOpenStatements={() => openTab('statements')}
+          />
           <View style={{ height: 16 }} />
-          <CardsAccounts phone={phone} items={items} onOpenSettings={() => router.push('/settings/gmail')} onEditTransaction={setEditing} />
-          <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
-          <UnreadMessages />
+          <SegmentedControl tabs={['Cards', 'Accounts', 'Statements']} activeTab={tab} onTabChange={(next) => openTab(next as 'cards' | 'accounts' | 'statements')} />
+          {tab === 'cards' && (
+            <View>
+              {adjusted?.cards.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No cards yet. Add one to track dues.</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setSheetCard(null)} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill, backgroundColor: c.accentFill }]}>
+                    <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 14 }}>Add a card</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                adjusted?.cards.map((card) => {
+                  const strip = cardStrip(card);
+                  const isPaid = card.status === 'paid';
+                  const tone = strip
+                    ? strip.tone === 'overdue'
+                      ? c.expense
+                      : strip.tone === 'due'
+                        ? c.warning
+                        : c.accent
+                    : c.textSecondary;
+                  const buttonText = isPaid ? 'Remind me' : 'Mark paid';
+                  const action = isPaid ? { remind: true } : { paid: true };
+                  return (
+                    <Pressable
+                      key={card.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${cardTitle(card)}: ${strip ? strip.text : ''}. ${buttonText}`}
+                      onPress={() => setSheetCard(card)}
+                      hitSlop={8}
+                      style={[styles.tabRow, { borderBottomColor: c.border }]}
+                    >
+                      <View style={[styles.icon, { backgroundColor: strip ? (strip.tone === 'overdue' ? c.expenseSoft : strip.tone === 'due' ? c.warningSoft : c.accentSoft) : c.backgroundMuted }]}>
+                        <CreditCard color={tone} size={16} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.tabRowTitle, { color: c.text }]}>{cardTitle(card)}</Text>
+                        {strip && <Text style={[styles.tabRowSub, { color: tone, fontWeight: '700' }]}>{strip.text}</Text>}
+                      </View>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${buttonText} ${cardTitle(card)}`} onPress={() => void runCard(card.key, () => editCard(card.key, action))} hitSlop={6} style={[styles.rowButton, { backgroundColor: isPaid ? c.backgroundMuted : c.accentFill }]}>
+                        <Text style={{ color: isPaid ? c.textSecondary : c.onAccent, fontWeight: '700', fontSize: 12 }}>{cardBusy === card.key ? 'Saving…' : buttonText}</Text>
+                      </Pressable>
+                    </Pressable>
+                  )
+                })
+              )}
+            </View>
+          )}
+          {tab === 'accounts' && (
+            <View>
+              {adjusted?.accounts.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No bank accounts yet.</Text>
+                </View>
+              ) : (
+                adjusted?.accounts.map((a) => (
+                  <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={`${a.bankName} ${a.last4 || ''} balance ${inr(a.balance)}`} hitSlop={8} style={[styles.tabRow, { borderBottomColor: c.border }]}>
+                    <View style={styles.tabRowInner}>
+                      <Text style={[styles.tabRowTitle, { color: c.text }]}>{a.bankName}{a.last4 ? ` ••${a.last4}` : ''}</Text>
+                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{inr(a.balance)}{a.at ? ` · updated ${ago(a.at)}` : ''}</Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </View>
+          )}
+          {tab === 'statements' && (
+            stmtLists == null ? null : (
+              stmtLists.read && stmtLists.read.length > 0 ? (
+                <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
+              ) : (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No statements yet.</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Connect Gmail" onPress={() => router.push('/settings/gmail')} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill }]}>
+                    <Text style={{ color: c.accentFill, fontWeight: '700', fontSize: 14 }}>Connect Gmail</Text>
+                  </Pressable>
+                </View>
+              )
+            )
+          )}
         </View>
       </ScrollView>
+
+      {menuOpen && (
+        <Pressable accessibilityRole="button" onPress={() => setMenuOpen(false)} hitSlop={8} style={styles.menuBackdrop}>
+          <View style={[styles.menuPanel, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+            <Pressable accessibilityRole="menuitem" onPress={() => { setMenuOpen(false); setRefreshing(true); void refreshBalances(phone).then(() => { setRefreshing(false); void refreshCards(phone); }).catch(() => { setRefreshing(false); }); }} hitSlop={6} style={styles.menuItem}>
+              <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>Refresh balances</Text>
+            </Pressable>
+            <Pressable accessibilityRole="menuitem" onPress={() => { setMenuOpen(false); router.push('/settings/gmail'); }} hitSlop={6} style={styles.menuItem}>
+              <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>Gmail, banks & statement passwords</Text>
+            </Pressable>
+            <Pressable accessibilityRole="menuitem" accessibilityLabel={`Messages${unreadCount > 0 ? ', ' + unreadCount + ' unread' : ''}`} onPress={() => { setMenuOpen(false); setMessagesOpen(true); }} hitSlop={6} style={styles.menuItem}>
+              <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>Messages</Text>
+              {unreadCount > 0 && <Text style={{ color: c.accent, fontWeight: '800', fontSize: 12 }}>{unreadCount}</Text>}
+            </Pressable>
+          </View>
+        </Pressable>
+      )}
+
+      <Modal visible={messagesOpen} onRequestClose={() => setMessagesOpen(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.background }}>
+          <View style={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 40, maxWidth: 720, alignSelf: 'center', width: '100%' }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close messages" onPress={() => setMessagesOpen(false)} hitSlop={6} style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
+              <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>Close</Text>
+            </Pressable>
+            <Text style={[Type.title, { color: c.text }]}>Messages</Text>
+            <UnreadMessages />
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} />
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  menuButton: { padding: 6 },
+  menuBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    zIndex: 20,
+  },
+  menuPanel: {
+    position: 'absolute',
+    top: 60,
+    right: 12,
+    width: 230,
+    borderRadius: Radius.lg,
+    paddingVertical: 6,
+    zIndex: 21,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  tabRowInner: { flex: 1 },
+  tabRowTitle: { fontSize: 15, fontWeight: '700' },
+  tabRowSub: { fontSize: 12, marginTop: 2 },
+  icon: { width: 34, height: 34, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  rowButton: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.md, minWidth: 70, alignItems: 'center' },
+  outlineButton: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 8, minWidth: 110, alignItems: 'center' },
+  empty: { padding: 28, alignItems: 'center', gap: 10 },
+});
