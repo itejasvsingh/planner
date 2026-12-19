@@ -207,7 +207,41 @@ export default function LoginScreen() {
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text>
         </View>
 
-        {mode === 'pin' ? (
+        {step === 'code' ? (
+          <View style={styles.formContainer}>
+            <Text style={[styles.inputLabel, { color: theme.text }]}>Enter verification code</Text>
+            <TextInput
+              accessibilityLabel="Verification code"
+              value={code}
+              onChangeText={(t) => {
+                const digits = t.replace(/\D/g, '').slice(0, CODE_LEN);
+                setCode(digits);
+                if (error) setError(null);
+              }}
+              placeholder="••••••"
+              placeholderTextColor={theme.textSecondary}
+              keyboardType="number-pad"
+              maxLength={CODE_LEN}
+              autoFocus
+              textAlign="center"
+              style={[inputStyle, styles.codeInput]}
+            />
+            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+            <PrimaryButton theme={theme} label="Verify" busy={busy} onPress={() => void submitCode()} />
+            <View style={styles.codeLinks}>
+              {wait > 0 ? (
+                <Text style={[styles.switchAccountText, { color: theme.textSecondary }]}>Resend in {wait}s</Text>
+              ) : (
+                <Pressable onPress={() => void requestCode()} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Resend code</Text>
+                </Pressable>
+              )}
+              <Pressable onPress={() => { setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Back</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : mode === 'pin' ? (
           <View style={styles.formContainer}>
             {linking && firebaseUser?.email ? (
               <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>Signed in as {firebaseUser.email}</Text>
@@ -228,13 +262,30 @@ export default function LoginScreen() {
               maxLength={8}
               autoFocus
               textAlign="center"
+              onSubmitEditing={() => void submitPin()}
               style={[inputStyle, styles.codeInput]}
             />
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
             <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
             <View style={styles.codeLinks}>
-              <Pressable onPress={() => { setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Change number</Text>
+              <Pressable onPress={() => { setMode('whatsapp'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use WhatsApp instead</Text>
+              </Pressable>
+            </View>
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={[styles.dividerText, { color: theme.textSecondary }]}>Or sign in with</Text>
+              <View style={styles.dividerLine} />
+            </View>
+            <Pressable onPress={handleGoogleSignIn} disabled={busy} style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
+              <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
+            </Pressable>
+            <View style={[styles.codeLinks, { marginTop: 12 }]}>
+              <Pressable onPress={() => { setMode('email'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Sign in with Email</Text>
+              </Pressable>
+              <Pressable onPress={() => { setMode('whatsapp'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Send code on WhatsApp</Text>
               </Pressable>
             </View>
           </View>

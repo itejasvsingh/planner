@@ -18,6 +18,11 @@ const nextConfig: NextConfig = {
         { source: '/settings/whatsapp', destination: '/_web/settings/whatsapp.html' },
         { source: '/settings/security', destination: '/_web/settings/security.html' },
         { source: '/settings/notifications', destination: '/_web/settings/notifications.html' },
+        { source: '/wallet', destination: '/_web/wallet.html' },
+        { source: '/invest', destination: '/_web/invest.html' },
+        { source: '/buy', destination: '/_web/buy.html' },
+        { source: '/settings/link', destination: '/_web/settings/link.html' },
+        { source: '/settings/data', destination: '/_web/settings/data.html' },
       ],
       afterFiles: [],
       fallback: [
