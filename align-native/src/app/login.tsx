@@ -306,7 +306,31 @@ export default function LoginScreen() {
               </>
             )}
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-            
+
+            {/* Direct PIN login box — always visible */}
+            <View style={styles.pinBox}>
+              <Text style={[styles.inputLabel, { color: theme.text }]}>Or sign in with PIN</Text>
+              <TextInput
+                accessibilityLabel="Account PIN"
+                value={pin}
+                onChangeText={(t) => {
+                  const digits = t.replace(/\D/g, '').slice(0, 8);
+                  setPin(digits);
+                  if (error) setError(null);
+                }}
+                placeholder="••••"
+                placeholderTextColor={theme.textSecondary}
+                keyboardType="number-pad"
+                secureTextEntry
+                maxLength={8}
+                autoFocus
+                textAlign="center"
+                style={[inputStyle, styles.pinInput]}
+              />
+              {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+              <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+            </View>
+
             <View style={{ marginTop: 24 }}>
               <PrimaryButton theme={theme} label={emailMode ? 'Send code' : 'Login'} busy={busy} onPress={() => void requestCode()} />
             </View>
@@ -597,4 +621,15 @@ const styles = StyleSheet.create({
   hint: { fontSize: 13, lineHeight: 18, textAlign: 'center', maxWidth: 320, marginTop: 14 },
   codeLinks: { flexDirection: 'row', gap: 24, marginTop: 4 },
   waButton: { width: '100%', maxWidth: 340, padding: 14, borderRadius: 12, borderWidth: 1, alignItems: 'center', marginTop: 12 },
+  pinBox: {
+    marginTop: 20,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    maxWidth: 340,
+    alignSelf: 'center',
+  },
+  pinInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
 });
