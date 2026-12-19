@@ -367,7 +367,7 @@ function getPhoneVariants(phone: string | null): string[] {
 // ==========================================
 // GEMINI MULTI-MODEL DISPATCHER WITH WARM CACHE
 // ==========================================
-let cachedWorkingConfig: { model: string; apiVersion?: string } | null = { model: "gemini-3.6-flash" };
+let cachedWorkingConfig: { model: string; apiVersion?: string } | null = { model: "gemini-3.5-flash-lite" };
 
 async function generateWithGemini(
     genAI: GoogleGenerativeAI, 
@@ -381,8 +381,8 @@ async function generateWithGemini(
         ...(modelName.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     } as any) : undefined;
     const candidateConfigs: { model: string; apiVersion?: string }[] = [
-        { model: "gemini-3.6-flash" },
         { model: "gemini-3.5-flash-lite" },
+        { model: "gemini-3.6-flash" },
         { model: "gemini-flash-latest" },
         { model: "gemini-flash-lite-latest" },
     ];
