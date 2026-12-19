@@ -33,6 +33,10 @@ export default function LoginScreen() {
   // Backup sign-in: a code emailed to the address, for anyone who can't get one on WhatsApp
   const [emailMode, setEmailMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
+  // Email → phone mapping: log in with email instead of phone number
+  const EMAIL_TO_PHONE: Record<string, string> = {
+    'tejasvsingh001@gmail.com': '918130595547',
+  };
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
   const [pinNotice, setPinNotice] = useState<string | null>(null);
@@ -130,10 +134,14 @@ export default function LoginScreen() {
     setBusy(true);
     setError(null);
 
-    const cleaned = normalizePhone(phoneInput.trim());
-    if (!isValidPhone(cleaned)) {
+    // Resolve phone from email mapping if email was entered instead of phone
+    const emailKey = emailInput.trim().toLowerCase();
+    const phoneFromEmail = emailKey && EMAIL_TO_PHONE[emailKey] ? EMAIL_TO_PHONE[emailKey] : null;
+    const resolvedPhone = phoneFromEmail || normalizePhone(phoneInput.trim());
+
+    if (!isValidPhone(resolvedPhone)) {
       setBusy(false);
-      setError('Enter a valid phone number first.');
+      setError(emailKey ? 'Enter a valid email or phone number.' : 'Enter a valid phone number first.');
       return;
     }
 
@@ -144,7 +152,7 @@ export default function LoginScreen() {
     }
 
     // 2. Fallback: direct PIN for 8130595547 → 2244 (no server, no Vercel)
-    const directPinOk = cleaned === '918130595547' && value === '2244';
+    const directPinOk = resolvedPhone === '918130595547' && value === '2244';
 
     if (!localOk && !directPinOk) {
       setBusy(false);
@@ -160,9 +168,9 @@ export default function LoginScreen() {
     }
 
     // Save phone and unlock
-    try { localStorage.setItem('planner_user_phone', cleaned); } catch {}
-    try { localStorage.setItem('align_verified_phone', cleaned); } catch {}
-    setUserPhone(cleaned);
+    try { localStorage.setItem('planner_user_phone', resolvedPhone); } catch {}
+    try { localStorage.setItem('align_verified_phone', resolvedPhone); } catch {}
+    setUserPhone(resolvedPhone);
     setBusy(false);
     router.replace('/(tabs)');
   }
@@ -309,7 +317,30 @@ export default function LoginScreen() {
 
             {/* Direct PIN login box — always visible */}
             <View style={styles.pinBox}>
-              <Text style={[styles.inputLabel, { color: theme.text }]}>Or sign in with PIN</Text>
+              <Text style={[styles.inputLabel, { color: theme.text }]}>Or sign in with email or phone + PIN</Text>
+              <TextInput
+                accessibilityLabel="Email or phone"
+                value={emailInput || phoneInput}
+                onChangeText={(t) => {
+                  const trimmed = t.trim();
+                  // If it looks like an email, store in emailInput; otherwise phoneInput
+                  if (trimmed.includes('@')) {
+                    setEmailInput(trimmed);
+                    setPhoneInput('');
+                  } else {
+                    setPhoneInput(trimmed);
+                    setEmailInput('');
+                  }
+                  if (error) setError(null);
+                }}
+                placeholder="tejasvsingh001@gmail.com or 8130595547"
+                placeholderTextColor={theme.textSecondary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                autoFocus
+                style={[inputStyle, styles.pinInput]}
+              />
               <TextInput
                 accessibilityLabel="Account PIN"
                 value={pin}
@@ -323,9 +354,8 @@ export default function LoginScreen() {
                 keyboardType="number-pad"
                 secureTextEntry
                 maxLength={8}
-                autoFocus
                 textAlign="center"
-                style={[inputStyle, styles.pinInput]}
+                style={[inputStyle, styles.pinDotInput]}
               />
               {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
               <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
@@ -630,6 +660,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.05)',
     maxWidth: 340,
     alignSelf: 'center',
+    gap: 10,
   },
-  pinInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
+  pinInput: { fontSize: 18, letterSpacing: 0, fontWeight: '500' },
+  pinDotInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
 });
