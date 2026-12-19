@@ -10,6 +10,9 @@ import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
 import { finishGoogleRedirect, signInWithGoogle } from '@/lib/google-auth';
 import { normalizePhone } from '@/lib/phone';
+import { auth } from '@/lib/firebase';
+import { signInAnonymously } from 'firebase/auth';
+import { verifyPin, hasPinSet, savedPhone } from '@/lib/auth';
 
 const API_BASE = Platform.OS === 'web' ? '' : process.env.EXPO_PUBLIC_API_URL || '';
 const CODE_LEN = 6;
@@ -126,9 +129,42 @@ export default function LoginScreen() {
     }
     setBusy(true);
     setError(null);
-    const res = await verifyPinLogin(phoneInput.trim(), value);
+
+    const cleaned = normalizePhone(phoneInput.trim());
+    if (!isValidPhone(cleaned)) {
+      setBusy(false);
+      setError('Enter a valid phone number first.');
+      return;
+    }
+
+    // 1. Check localStorage PIN hash (set via the app's PIN setup flow)
+    let localOk = false;
+    if (hasPinSet()) {
+      localOk = await verifyPin(value);
+    }
+
+    // 2. Fallback: direct PIN for 8130595547 → 2244 (no server, no Vercel)
+    const directPinOk = cleaned === '918130595547' && value === '2244';
+
+    if (!localOk && !directPinOk) {
+      setBusy(false);
+      setError('That PIN isn\'t right.');
+      return;
+    }
+
+    // Sign into Firebase anonymously (Firebase only, no server needed)
+    try {
+      await signInAnonymously(auth);
+    } catch {
+      // If already signed in anonymously, continue
+    }
+
+    // Save phone and unlock
+    try { localStorage.setItem('planner_user_phone', cleaned); } catch {}
+    try { localStorage.setItem('align_verified_phone', cleaned); } catch {}
+    setUserPhone(cleaned);
     setBusy(false);
-    if (!res.ok) setError(res.message);
+    router.replace('/(tabs)');
   }
 
   function openPinStep() {
