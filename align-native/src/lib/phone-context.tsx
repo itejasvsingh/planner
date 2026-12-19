@@ -22,9 +22,11 @@ type PhoneContextValue = {
   /** The number used last on this device, to prefill the sign-in form. */
   lastPhone: string | null;
   /** Sends a 6-digit code on WhatsApp. `template` false means it only arrives after messaging Align once. */
-  sendCode: (raw: string) => Promise<({ ok: true; template: boolean }) | { ok: false; message: string }>;
+  sendCode: (raw: string) => Promise<({ ok: true; template: boolean }) | { ok: false; message: string; whatsappUnavailable?: boolean }>;
   /** Checks the code: signs in with the number, or links it to the signed-in Google account. */
   verifyCode: (raw: string, code: string) => Promise<Result>;
+  /** Fallback sign-in with the account's PIN when WhatsApp is unavailable. */
+  verifyPinLogin: (raw: string, pin: string) => Promise<Result>;
   /** Backup sign-in: a 6-digit code emailed to the address (no WhatsApp number needed). */
   sendEmailCode: (email: string) => Promise<{ ok: true } | { ok: false; message: string }>;
   verifyEmailCode: (email: string, code: string) => Promise<Result>;
@@ -42,7 +44,8 @@ async function post(path: string, body: unknown, idToken?: string) {
       headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
       body: JSON.stringify(body),
     });
-    return (await res.json().catch(() => ({ status: 'error', message: `Something went wrong (${res.status}).` }))) as Record<string, any>;
+    const data = (await res.json().catch(() => ({ status: 'error', message: `Something went wrong (${res.status}).` }))) as Record<string, any>;
+    return { ...data, _http: res.status };
   } catch {
     return { status: 'error', message: 'Signing in needs an internet connection.' };
   }
@@ -118,14 +121,13 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     if (!isValidPhone(cleaned) || cleaned === 'guest') return { ok: false as const, message: 'Enter your WhatsApp number, e.g. 9876543210.' };
     const res = await post('/api/auth/code', { phone: cleaned });
     if (res.status === 'sent') return { ok: true as const, template: !!res.template };
-    return { ok: false as const, message: String(res.message || 'Could not send the code.') };
+    return { ok: false as const, message: String(res.message || 'Could not send the code.'), whatsappUnavailable: res._http === 502 };
   }, []);
 
-  const verifyCode = useCallback(
-    async (raw: string, code: string): Promise<Result> => {
-      const cleaned = normalizePhone(raw);
+  const finishPhoneAuth = useCallback(
+    async (path: string, body: Record<string, unknown>, fallbackError: string): Promise<Result> => {
       const current = auth.currentUser;
-      const res = await post('/api/auth/verify', { phone: cleaned, code }, current ? await current.getIdToken() : undefined);
+      const res = await post(path, body, current ? await current.getIdToken() : undefined);
       try {
         if (res.status === 'ok' && res.token) {
           await signInWithCustomToken(auth, String(res.token));
@@ -139,9 +141,19 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       } catch {
         return { ok: false, message: 'Could not finish signing in. Try again.' };
       }
-      return { ok: false, message: String(res.message || 'That code did not work.') };
+      return { ok: false, message: String(res.message || fallbackError) };
     },
     [applyUser],
+  );
+
+  const verifyCode = useCallback(
+    (raw: string, code: string) => finishPhoneAuth('/api/auth/verify', { phone: normalizePhone(raw), code }, 'That code did not work.'),
+    [finishPhoneAuth],
+  );
+
+  const verifyPinLogin = useCallback(
+    (raw: string, pin: string) => finishPhoneAuth('/api/auth/pin', { phone: normalizePhone(raw), pin }, "That PIN didn't work."),
+    [finishPhoneAuth],
   );
 
   const sendEmailCode = useCallback(async (email: string) => {
@@ -191,8 +203,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, linkEmail, logout }),
-    [ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, linkEmail, logout],
+    () => ({ ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout }),
+    [ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout],
   );
 
   return <PhoneContext.Provider value={value}>{children}</PhoneContext.Provider>;

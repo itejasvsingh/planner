@@ -154,3 +154,68 @@ async function finishLogin(phone: string, idToken?: string): Promise<VerifyResul
   const token = await adminAuth().createCustomToken(`wa_${phone}`, claims);
   return { status: 'ok', token, phone };
 }
+
+/**
+ * Fallback PIN logins configured in `LOGIN_PINS` env var ("8130595547:2244,..."), checked alongside
+ * per-account hashes in `auth_pins/<phone>`.
+ */
+export function loginPins(env = process.env.LOGIN_PINS): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const pair of String(env || '').split(',')) {
+    const [rawPhone, rawPin] = pair.split(':').map((x) => (x || '').trim());
+    const phone = normalizePhone(rawPhone);
+    if (isValidPhone(phone) && /^\d{4,8}$/.test(rawPin || '')) out.set(phone, rawPin);
+  }
+  return out;
+}
+
+const PIN_WINDOW_MS = 15 * 60 * 1000;
+
+/** Signs in (or links) an account using its fallback login PIN when WhatsApp is unavailable. */
+export async function verifyPinLogin(rawPhone: string, rawPin: string, idToken?: string): Promise<VerifyResult> {
+  const phone = normalizePhone(rawPhone);
+  const pin = String(rawPin || '').replace(/\D/g, '');
+  if (!isValidPhone(phone) || pin.length < 4 || pin.length > 8) {
+    return { status: 'error', message: 'Enter your 4-digit PIN.', http: 400 };
+  }
+  if (!(await consumeRateLimit(`pinlogin_${phone}`, 5, PIN_WINDOW_MS))) {
+    return { status: 'error', message: 'Too many wrong PIN tries. Wait 15 minutes.', http: 429 };
+  }
+
+  const snap = await db.collection('auth_pins').doc(phone).get();
+  const storedHash = snap.exists ? String(snap.data()?.hash || '') : '';
+  let matched = false;
+  if (storedHash) {
+    matched = timingSafeEqual(Buffer.from(storedHash, 'hex'), hash(phone, pin));
+  } else {
+    const envPin = loginPins().get(phone);
+    if (envPin) matched = timingSafeEqual(hash(phone, pin), hash(phone, envPin));
+  }
+
+  if (!matched) {
+    return { status: 'error', message: !storedHash && !loginPins().has(phone) ? 'No PIN is set for this number.' : "That PIN isn't right.", http: 400 };
+  }
+  return finishLogin(phone, idToken);
+}
+
+/** Saves or updates the fallback login PIN for the currently signed-in account. */
+export async function setAccountPin(
+  idToken: string,
+  rawPin: string,
+): Promise<{ status: 'ok'; phone: string } | { status: 'error'; message: string; http: number }> {
+  let decoded: { uid: string; phone?: unknown };
+  try {
+    decoded = await adminAuth().verifyIdToken(idToken);
+  } catch {
+    return { status: 'error', message: 'Your sign-in expired. Sign in again.', http: 401 };
+  }
+  const phone = normalizePhone(String(decoded.phone || ''));
+  const pin = String(rawPin || '').replace(/\D/g, '');
+  if (!isValidPhone(phone)) return { status: 'error', message: 'Link a WhatsApp number first.', http: 400 };
+  if (pin.length < 4 || pin.length > 8) return { status: 'error', message: 'PIN must be 4 to 8 digits.', http: 400 };
+  await db.collection('auth_pins').doc(phone).set({
+    hash: hash(phone, pin).toString('hex'),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return { status: 'ok', phone };
+}

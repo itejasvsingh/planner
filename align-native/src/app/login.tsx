@@ -23,14 +23,16 @@ const masked = (p: string) => {
 export default function LoginScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, logout } = usePhone();
+  const { phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, logout } = usePhone();
 
-  const [step, setStep] = useState<'phone' | 'code'>('phone');
+  const [step, setStep] = useState<'phone' | 'code' | 'pin'>('phone');
   const [phoneInput, setPhoneInput] = useState('');
   // Backup sign-in: a code emailed to the address, for anyone who can't get one on WhatsApp
   const [emailMode, setEmailMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [code, setCode] = useState('');
+  const [pin, setPin] = useState('');
+  const [pinNotice, setPinNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viaTemplate, setViaTemplate] = useState(true);
@@ -90,6 +92,12 @@ export default function LoginScreen() {
     const res = await sendCode(phoneInput.trim());
     setBusy(false);
     if (!res.ok) {
+      if (res.whatsappUnavailable) {
+        setPin('');
+        setPinNotice('WhatsApp is unavailable right now — enter your PIN to sign in.');
+        setStep('pin');
+        return;
+      }
       setError(res.message);
       return;
     }
@@ -111,6 +119,28 @@ export default function LoginScreen() {
     if (!res.ok) setError(res.message);
   }
 
+  async function submitPin(value = pin) {
+    if (value.length < 4) {
+      setError('Enter your 4-digit PIN.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await verifyPinLogin(phoneInput.trim(), value);
+    setBusy(false);
+    if (!res.ok) setError(res.message);
+  }
+
+  function openPinStep() {
+    if (!phoneInput.trim()) {
+      setError('Enter your WhatsApp number first.');
+      return;
+    }
+    setError(null);
+    setPin('');
+    setPinNotice(null);
+    setStep('pin');
+  }
   // Back from Google (home-screen web app): finish signing in
   const { google } = useLocalSearchParams<{ google?: string }>();
   useEffect(() => {
@@ -160,6 +190,7 @@ export default function LoginScreen() {
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
             {linking
               ? 'Verify your WhatsApp number to continue.'
+              : step === 'pin' ? (pinNotice || `Enter your PIN for ${masked(phoneInput)}.`)
               : step === 'code' ? (emailMode ? `Enter the code emailed to ${emailInput.trim()}.` : `Enter the code sent on WhatsApp to ${masked(phoneInput)}.`) : emailMode ? 'Sign in with your email' : 'Login to continue'}
           </Text>
         </View>
@@ -190,7 +221,36 @@ export default function LoginScreen() {
                   style={inputStyle}
                 />
               </>
-            ) : (
+            ) : step === 'pin' ? (
+          <View style={styles.formContainer}>
+            <Text style={[styles.inputLabel, { color: theme.text }]}>Account PIN</Text>
+            <TextInput
+              accessibilityLabel="Account PIN"
+              value={pin}
+              onChangeText={(t) => {
+                const digits = t.replace(/\D/g, '').slice(0, 8);
+                setPin(digits);
+                if (error) setError(null);
+              }}
+              onSubmitEditing={() => void submitPin()}
+              placeholder="••••"
+              placeholderTextColor={theme.textSecondary}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={8}
+              autoFocus
+              textAlign="center"
+              style={[inputStyle, styles.codeInput]}
+            />
+            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+            <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+            <View style={styles.codeLinks}>
+              <Pressable onPress={() => { setStep('phone'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Change number</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
               <>
                 <Text style={[styles.inputLabel, { color: theme.text }]}>WhatsApp Number</Text>
                 <TextInput
@@ -214,12 +274,46 @@ export default function LoginScreen() {
             <View style={{ marginTop: 24 }}>
               <PrimaryButton theme={theme} label={emailMode ? 'Send code' : 'Login'} busy={busy} onPress={() => void requestCode()} />
             </View>
+            {!emailMode ? (
+              <Pressable accessibilityRole="button" onPress={openPinStep} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use PIN instead</Text>
+              </Pressable>
+            ) : null}
 
             {linking ? (
               <Pressable onPress={() => void logout()} style={styles.switchAccountBtn}>
                 <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use a different account</Text>
               </Pressable>
-            ) : (
+            ) : step === 'pin' ? (
+          <View style={styles.formContainer}>
+            <Text style={[styles.inputLabel, { color: theme.text }]}>Account PIN</Text>
+            <TextInput
+              accessibilityLabel="Account PIN"
+              value={pin}
+              onChangeText={(t) => {
+                const digits = t.replace(/\D/g, '').slice(0, 8);
+                setPin(digits);
+                if (error) setError(null);
+              }}
+              onSubmitEditing={() => void submitPin()}
+              placeholder="••••"
+              placeholderTextColor={theme.textSecondary}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={8}
+              autoFocus
+              textAlign="center"
+              style={[inputStyle, styles.codeInput]}
+            />
+            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+            <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+            <View style={styles.codeLinks}>
+              <Pressable onPress={() => { setStep('phone'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Change number</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
               <>
                 <View style={styles.dividerRow}>
                   <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
@@ -246,6 +340,35 @@ export default function LoginScreen() {
                 </Pressable>
               </>
             )}
+          </View>
+        ) : step === 'pin' ? (
+          <View style={styles.formContainer}>
+            <Text style={[styles.inputLabel, { color: theme.text }]}>Account PIN</Text>
+            <TextInput
+              accessibilityLabel="Account PIN"
+              value={pin}
+              onChangeText={(t) => {
+                const digits = t.replace(/\D/g, '').slice(0, 8);
+                setPin(digits);
+                if (error) setError(null);
+              }}
+              onSubmitEditing={() => void submitPin()}
+              placeholder="••••"
+              placeholderTextColor={theme.textSecondary}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={8}
+              autoFocus
+              textAlign="center"
+              style={[inputStyle, styles.codeInput]}
+            />
+            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+            <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+            <View style={styles.codeLinks}>
+              <Pressable onPress={() => { setStep('phone'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Change number</Text>
+              </Pressable>
+            </View>
           </View>
         ) : (
           <View style={styles.formContainer}>
@@ -298,6 +421,11 @@ export default function LoginScreen() {
                   {wait > 0 ? `Resend in ${wait}s` : 'Resend code'}
                 </Text>
               </Pressable>
+              {!emailMode ? (
+                <Pressable onPress={openPinStep} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use PIN</Text>
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => { setStep('phone'); setError(null); }} style={styles.switchAccountBtn}>
                 <Text style={[styles.switchAccountText, { color: theme.blue }]}>{emailMode ? 'Change email' : 'Change number'}</Text>
               </Pressable>
