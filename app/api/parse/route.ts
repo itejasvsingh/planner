@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 function corsHeaders() {
     return {
-        'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || 'https://planner-wheat-three.vercel.app',
+        'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || 'https://alignplanner.vercel.app',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     };

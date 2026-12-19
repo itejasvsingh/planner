@@ -12,7 +12,7 @@ const MAX_BYTES = 3 * 1024 * 1024;
 
 function corsHeaders() {
   return {
-    'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || 'https://planner-wheat-three.vercel.app',
+    'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || 'https://alignplanner.vercel.app',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
   };

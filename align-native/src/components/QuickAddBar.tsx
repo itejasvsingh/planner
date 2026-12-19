@@ -142,9 +142,10 @@ export default function QuickAddBar() {
       setFeedback(`${result.items.length} ${result.items.length === 1 ? 'item' : 'items'} added to your planner.`);
       setText('');
     } catch (err: any) {
-      // fetch rejects with a TypeError when there's no connection at all.
+      // fetch rejects with a TypeError on offline, CORS, DNS, or aborted requests.
       if (err instanceof TypeError || /network|failed to fetch|load failed/i.test(String(err?.message))) {
-        await saveOffline('You\'re offline, so the AI couldn\'t read this.');
+        const detail = err?.message ? ` (${err.message})` : '';
+        await saveOffline(`Couldn't reach the server${detail}, so the AI couldn't read this.`);
         return;
       }
       console.error(err);
