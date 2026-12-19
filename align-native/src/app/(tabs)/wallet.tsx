@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CreditCard } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -11,6 +12,9 @@ import { adjustBalances } from '@/lib/account-balances';
 import { refreshBalances } from '@/lib/balance-refresh';
 import { unreadMessages } from '@/lib/account-data';
 import { whenSignedIn } from '@/lib/firebase';
+import { editCard } from '@/lib/gmail-connect';
+import { gmailStatements, type StatementLists } from '@/lib/gmail-connect';
+import { cardStrip, cardTitle } from '@/lib/card-format';
 import { useCategoryConfig } from '@/lib/use-category-config';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
 import { Pressable } from '@/components/ui/pressable';
@@ -71,6 +75,21 @@ export default function WalletScreen() {
     try { void AsyncStorage.setItem('@align_wallet_tab', next); } catch { /* ignore storage errors */ }
   };
   const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
+  const [cardBusy, setCardBusy] = useState<string | null>(null);
+
+  const runCard = async (key: string, fn: () => Promise<unknown>) => {
+    setCardBusy(key);
+    try {
+      await fn();
+      await refreshCards(phone);
+    } catch { /* ignore */ }
+    finally { setCardBusy(null); }
+  };
+
+  const [stmtLists, setStmtLists] = useState<StatementLists | null>(null);
+  useEffect(() => {
+    gmailStatements().then(setStmtLists).catch(() => setStmtLists(null));
+  }, []);
 
   useEffect(() => {
     whenSignedIn(() => {
@@ -131,23 +150,45 @@ export default function WalletScreen() {
               {adjusted?.cards.length === 0 ? (
                 <View style={styles.empty}>
                   <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No cards yet. Add one to track dues.</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setSheetCard(null)} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill, backgroundColor: c.accentFill }]}>
+                    <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 14 }}>Add a card</Text>
+                  </Pressable>
                 </View>
               ) : (
-                adjusted?.cards.map((card) => (
-                  <Pressable
-                    key={card.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${card.issuerName || 'Card'} outstanding ${inr(card.outstanding)}`}
-                    onPress={() => { setSheetCard(card); }}
-                    hitSlop={8}
-                    style={[styles.tabRow, { borderBottomColor: c.border }]}
-                  >
-                    <View style={styles.tabRowInner}>
-                      <Text style={[styles.tabRowTitle, { color: c.text }]}>{card.issuerName || 'Card'}</Text>
-                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{card.outstanding > 0 ? inr(card.outstanding) : 'Paid'}</Text>
-                    </View>
-                  </Pressable>
-                ))
+                adjusted?.cards.map((card) => {
+                  const strip = cardStrip(card);
+                  const isPaid = card.status === 'paid';
+                  const tone = strip
+                    ? strip.tone === 'overdue'
+                      ? c.expense
+                      : strip.tone === 'due'
+                        ? c.warning
+                        : c.accent
+                    : c.textSecondary;
+                  const buttonText = isPaid ? 'Remind me' : 'Mark paid';
+                  const action = isPaid ? { remind: true } : { paid: true };
+                  return (
+                    <Pressable
+                      key={card.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${cardTitle(card)}: ${strip ? strip.text : ''}. ${buttonText}`}
+                      onPress={() => setSheetCard(card)}
+                      hitSlop={8}
+                      style={[styles.tabRow, { borderBottomColor: c.border }]}
+                    >
+                      <View style={[styles.icon, { backgroundColor: strip ? (strip.tone === 'overdue' ? c.expenseSoft : strip.tone === 'due' ? c.warningSoft : c.accentSoft) : c.backgroundMuted }]}>
+                        <CreditCard color={tone} size={16} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.tabRowTitle, { color: c.text }]}>{cardTitle(card)}</Text>
+                        {strip && <Text style={[styles.tabRowSub, { color: tone, fontWeight: '700' }]}>{strip.text}</Text>}
+                      </View>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${buttonText} ${cardTitle(card)}`} onPress={() => void runCard(card.key, () => editCard(card.key, action))} hitSlop={6} style={[styles.rowButton, { backgroundColor: isPaid ? c.backgroundMuted : c.accentFill }]}>
+                        <Text style={{ color: isPaid ? c.textSecondary : c.onAccent, fontWeight: '700', fontSize: 12 }}>{cardBusy === card.key ? 'Saving…' : buttonText}</Text>
+                      </Pressable>
+                    </Pressable>
+                  )
+                })
               )}
             </View>
           )}
@@ -170,7 +211,18 @@ export default function WalletScreen() {
             </View>
           )}
           {tab === 'statements' && (
-            <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
+            stmtLists == null ? null : (
+              stmtLists.read && stmtLists.read.length > 0 ? (
+                <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
+              ) : (
+                <View style={styles.empty}>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No statements yet.</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Connect Gmail" onPress={() => router.push('/settings/gmail')} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill }]}>
+                    <Text style={{ color: c.accentFill, fontWeight: '700', fontSize: 14 }}>Connect Gmail</Text>
+                  </Pressable>
+                </View>
+              )
+            )
           )}
         </View>
       </ScrollView>
@@ -252,5 +304,8 @@ const styles = StyleSheet.create({
   tabRowInner: { flex: 1 },
   tabRowTitle: { fontSize: 15, fontWeight: '700' },
   tabRowSub: { fontSize: 12, marginTop: 2 },
+  icon: { width: 34, height: 34, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  rowButton: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.md, minWidth: 70, alignItems: 'center' },
+  outlineButton: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 8, minWidth: 110, alignItems: 'center' },
   empty: { padding: 28, alignItems: 'center', gap: 10 },
 });
