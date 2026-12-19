@@ -170,7 +170,6 @@ export default function LoginScreen() {
     // Save phone and unlock
     try { localStorage.setItem('planner_user_phone', resolvedPhone); } catch {}
     try { localStorage.setItem('align_verified_phone', resolvedPhone); } catch {}
-    setUserPhone(resolvedPhone);
     setBusy(false);
     router.replace('/(tabs)');
   }
