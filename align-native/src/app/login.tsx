@@ -226,7 +226,6 @@ export default function LoginScreen() {
               maxLength={CODE_LEN}
               autoFocus
               textAlign="center"
-              onSubmitEditing={() => void submitCode()}
               style={[inputStyle, styles.codeInput]}
             />
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
@@ -270,10 +269,15 @@ export default function LoginScreen() {
             />
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
             <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+            <View style={styles.codeLinks}>
+              <Pressable onPress={() => { setMode('whatsapp'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use WhatsApp instead</Text>
+              </Pressable>
+            </View>
             <View style={styles.dividerRow}>
-              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              <View style={styles.dividerLine} />
               <Text style={[styles.dividerText, { color: theme.textSecondary }]}>Or sign in with</Text>
-              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              <View style={styles.dividerLine} />
             </View>
             <Pressable onPress={handleGoogleSignIn} disabled={busy} style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
               <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
@@ -306,7 +310,6 @@ export default function LoginScreen() {
                   autoCorrect={false}
                   autoComplete="email"
                   autoFocus
-                  onSubmitEditing={() => void requestCode()}
                   style={inputStyle}
                 />
               </>
@@ -325,18 +328,12 @@ export default function LoginScreen() {
                   keyboardType="phone-pad"
                   autoComplete="tel"
                   autoFocus
-                  onSubmitEditing={() => void requestCode()}
                   style={inputStyle}
                 />
               </>
             )}
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
             <PrimaryButton theme={theme} label="Send code" busy={busy} onPress={() => void requestCode()} />
-            <View style={[styles.codeLinks, { marginTop: 12 }]}>
-              <Pressable onPress={() => { setMode('pin'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Back to PIN</Text>
-              </Pressable>
-            </View>
           </View>
         )}
       </KeyboardAvoidingView>
