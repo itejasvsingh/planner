@@ -1,4 +1,4 @@
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Radius, Shadow } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -18,7 +18,17 @@ const ago = (ms: number) => {
  * Wallet's first look: what you owe on cards (and what's due next, coloured by urgency) beside what's in your banks
  * (and how fresh that is). Both are the live figures: the last quoted balance with newer transactions applied.
  */
-export default function WalletSummary({ cards, accounts }: { cards: WalletCard[]; accounts: WalletAccount[] }) {
+export default function WalletSummary({
+  cards,
+  accounts,
+  onCardPress,
+  onAccountPress,
+}: {
+  cards: WalletCard[];
+  accounts: WalletAccount[];
+  onCardPress?: () => void;
+  onAccountPress?: () => void;
+}) {
   const c = useTheme();
   const s = walletSummary(cards, accounts);
   if (!cards.length && !accounts.length) return null;
@@ -27,7 +37,13 @@ export default function WalletSummary({ cards, accounts }: { cards: WalletCard[]
 
   return (
     <View style={styles.row}>
-      <View style={tile} accessible accessibilityLabel={`To pay on cards ${inr(s.toPay)}`}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`To pay on cards ${inr(s.toPay)}`}
+        onPress={onCardPress}
+        hitSlop={8}
+        style={[tile, { flex: cards.length && accounts.length ? 1 / 2 : 1 }]}
+      >
         <Text style={[styles.label, { color: c.textTertiary }]}>To pay on cards</Text>
         <Text style={[styles.amount, { color: s.toPay > 0 ? (s.overdue ? c.expense : c.text) : c.income }]}>{inr(s.toPay)}</Text>
         <Text style={[styles.sub, { color: tone }]} numberOfLines={2}>
@@ -35,14 +51,20 @@ export default function WalletSummary({ cards, accounts }: { cards: WalletCard[]
             ? `${s.overdue > 1 ? `${s.overdue} overdue · ` : ''}${s.next.title} · ${dueRelative(s.next.date)}`
             : s.toPay > 0 ? 'No due date yet' : 'Nothing due'}
         </Text>
-      </View>
-      <View style={tile} accessible accessibilityLabel={`In your banks ${inr(s.banks)}`}>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`In your banks ${inr(s.banks)}`}
+        onPress={onAccountPress}
+        hitSlop={8}
+        style={[tile, { flex: cards.length && accounts.length ? 1 / 2 : 1 }]}
+      >
         <Text style={[styles.label, { color: c.textTertiary }]}>In your banks</Text>
         <Text style={[styles.amount, { color: c.text }]}>{inr(s.banks)}</Text>
         <Text style={[styles.sub, { color: c.textTertiary }]} numberOfLines={2}>
           {s.accounts ? `${s.accounts} account${s.accounts === 1 ? '' : 's'}${s.updatedAt ? ` · updated ${ago(s.updatedAt)}` : ''}` : 'No balances yet'}
         </Text>
-      </View>
+      </Pressable>
     </View>
   );
 }

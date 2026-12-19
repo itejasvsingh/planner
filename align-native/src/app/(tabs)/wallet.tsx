@@ -34,6 +34,7 @@ export default function WalletScreen() {
   const [refreshing, setRefreshing] = useState(false);
   if (refreshing && !loading) setRefreshing(false);
   const [editing, setEditing] = useState<any>(null);
+  const [tab, setTab] = useState<'cards' | 'accounts' | 'statements'>('cards');
 
   const adjusted = useMemo(() => (cardData ? adjustBalances(cardData.accounts || [], cardData.cards || [], items) : null), [cardData, items]);
   // Card dues use what's owed now; card reminder tasks aren't listed separately, so a card never shows twice
@@ -66,7 +67,12 @@ export default function WalletScreen() {
         <View style={{ paddingHorizontal: 16, width: '100%', maxWidth: 720, alignSelf: 'center' }}>
           {/* Only when a statement needs its PDF password: it needs you, so it comes first */}
           <StatementsCard section="pending" items={items} cards={cardData?.cards || []} onCardsChanged={() => void refreshCards(phone)} />
-          <WalletSummary cards={(adjusted?.cards || []) as any} accounts={(adjusted?.accounts || []) as any} />
+          <WalletSummary
+            cards={(adjusted?.cards || []) as any}
+            accounts={(adjusted?.accounts || []) as any}
+            onCardPress={() => setTab('cards')}
+            onAccountPress={() => setTab('accounts')}
+          />
           <UpcomingPayments rows={upcoming} />
           <View style={{ height: 16 }} />
           <CardsAccounts phone={phone} items={items} onOpenSettings={() => router.push('/settings/gmail')} onEditTransaction={setEditing} />
