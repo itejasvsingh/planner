@@ -115,7 +115,7 @@ export default function LoginScreen() {
     if (!res.ok) setError(res.message);
   }
 
-  // PIN login: sign in anonymously with Firebase, verify PIN against Firestore app_pins/918130595547
+  // PIN login: sign in anonymously with Firebase, verify PIN against Firestore pin_logins/918130595547
   async function submitPin(value = pin) {
     if (!value || value.length < 4) {
       setError('Enter your PIN (4–8 digits).');
@@ -131,7 +131,7 @@ export default function LoginScreen() {
       }
 
       // Read the stored PIN from Firestore
-      const snap = await getDoc(doc(db, 'app_pins', PIN_PHONE));
+      const snap = await getDoc(doc(db, 'pin_logins', PIN_PHONE));
       const storedPin = String(snap.data()?.pin ?? '');
       if (storedPin !== value.trim()) {
         setBusy(false);
@@ -144,9 +144,10 @@ export default function LoginScreen() {
       try { localStorage.setItem('align_verified_phone', PIN_PHONE); } catch {}
       loginWithLocalPhone(PIN_PHONE);
       router.replace('/(tabs)');
-    } catch {
+    } catch (err: any) {
+      console.error('PIN login error:', err);
       setBusy(false);
-      setError('Something went wrong. Try again.');
+      setError(err?.code ? `${err.code}: ${err.message}` : err?.message || 'Something went wrong. Try again.');
     }
   }
   // Back from Google (home-screen web app): finish signing in

@@ -14,7 +14,7 @@ service cloud.firestore {
     }
 
     // App PIN store: any signed-in user (incl. anonymous PIN login) can read the PIN for their phone.
-    match /app_pins/{phone} {
+    match /pin_logins/{phone} {
       allow read: if request.auth != null;
     }
 
