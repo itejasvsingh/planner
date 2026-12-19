@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Linking, Modal, Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWebSafeAreaInsets } from '@/lib/webSafeArea';
 import { Check, ChevronLeft, MapPin, Plus, Send } from 'lucide-react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
@@ -23,6 +24,7 @@ export default function BuyScreen() {
   const c = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const webTop = useWebSafeAreaInsets().top;
   const { phone } = usePhone();
   const { items, addItem, updateItem, deleteItem } = usePlannerItems(phone);
   const [text, setText] = useState('');
@@ -49,7 +51,7 @@ export default function BuyScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <View style={[styles.head, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.head, { paddingTop: Math.max(insets.top, webTop) + 8 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} style={{ flexDirection: 'row', alignItems: 'center' }}>
           <ChevronLeft color={c.accent} size={26} />
           <Text style={{ color: c.accent, fontSize: 16 }}>Back</Text>

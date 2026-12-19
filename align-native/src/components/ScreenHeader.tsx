@@ -3,6 +3,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWebSafeAreaInsets } from '@/lib/webSafeArea';
 import { CloudOff, RefreshCw, UserRound } from 'lucide-react-native';
 import { usePhone } from '@/lib/phone-context';
 import { setSideMenuOpen } from '@/lib/side-menu-state';
@@ -102,7 +103,8 @@ export default function ScreenHeader({
 }) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
-  const topPadding = Platform.OS === 'web' ? insets.top + 10 : Math.max(insets.top, 52);
+  const webTop = useWebSafeAreaInsets().top;
+  const topPadding = Platform.OS === 'web' ? Math.max(insets.top, webTop) + 10 : Math.max(insets.top, 52);
 
   return (
     <View style={[styles.wrap, { paddingTop: topPadding }]}>

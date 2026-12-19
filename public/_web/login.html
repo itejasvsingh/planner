@@ -1,4 +1,4 @@
-<!DOCTYPE html><html  lang="en"><head><title data-rh="true"></title><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/><meta http-equiv="X-UA-Compatible" content="IE=edge"/><style id="expo-reset">#root,body,html{height:100%}body{overflow:hidden}#root{display:flex}</style><style id="react-native-stylesheet">[stylesheet-group="0"]{}
+<!DOCTYPE html><html  lang="en"><head><title data-rh="true"></title><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><meta http-equiv="X-UA-Compatible" content="IE=edge"/><style id="expo-reset">#root,body,html{height:100%}body{overflow:hidden}#root{display:flex}</style><style id="react-native-stylesheet">[stylesheet-group="0"]{}
 body{margin:0;}
 button::-moz-focus-inner,input::-moz-focus-inner{border:0;padding:0;}
 html{-ms-text-size-adjust:100%;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:rgba(0,0,0,0);}
@@ -403,5 +403,251 @@ input::-webkit-search-cancel-button,input::-webkit-search-decoration,input::-web
 @font-face{font-family:"Figtree_600SemiBold";src:url("/assets/node_modules/@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.0aea8911a39371620ecd59ab2a49e642.ttf");font-display:auto}
 @font-face{font-family:"Figtree_700Bold";src:url("/assets/node_modules/@expo-google-fonts/figtree/700Bold/Figtree_700Bold.c35c3ee5c1bab1acfe1e0d71549dd501.ttf");font-display:auto}
 @font-face{font-family:"Figtree_800ExtraBold";src:url("/assets/node_modules/@expo-google-fonts/figtree/800ExtraBold/Figtree_800ExtraBold.2960d6e099892183db5484444ed152c0.ttf");font-display:auto}</style><link rel="preload" href="/assets/node_modules/@expo-google-fonts/figtree/400Regular/Figtree_400Regular.fde4a0ff6b61f88efd09f91f41c9a6da.ttf" as="font" crossorigin="" /><link rel="preload" href="/assets/node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.0493473149844cee7b601ff24ef1479d.ttf" as="font" crossorigin="" /><link rel="preload" href="/assets/node_modules/@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.0aea8911a39371620ecd59ab2a49e642.ttf" as="font" crossorigin="" /><link rel="preload" href="/assets/node_modules/@expo-google-fonts/figtree/700Bold/Figtree_700Bold.c35c3ee5c1bab1acfe1e0d71549dd501.ttf" as="font" crossorigin="" /><link rel="preload" href="/assets/node_modules/@expo-google-fonts/figtree/800ExtraBold/Figtree_800ExtraBold.2960d6e099892183db5484444ed152c0.ttf" as="font" crossorigin="" /><link rel="icon" href="/favicon.ico"/><script type="module">globalThis.__EXPO_ROUTER_HYDRATE__=true;</script><link rel="preload" href="/_expo/static/css/global-df0c9fa526779d763b5149d24cbbe3f9.css" as="style">
-<link rel="stylesheet" href="/_expo/static/css/global-df0c9fa526779d763b5149d24cbbe3f9.css"></head><body><div id="root"><div class="css-g5y9jx r-13awgt0"><!--$--><div class="css-g5y9jx r-13awgt0"><div class="css-g5y9jx" style="flex:1"><div aria-label="Align is starting. Signing you in…" role="progressbar" class="css-g5y9jx r-1awozwy r-13awgt0 r-1777fci" style="background-color:rgba(240,241,245,1.00)"><div class="css-g5y9jx r-1awozwy r-4zvafu r-1s5nyi r-1777fci r-1kesqaa" style="background-color:rgba(32,41,76,1.00);transform:scale(1);opacity:0.5"><div dir="auto" class="css-146c3p1" style="color:rgba(255,255,255,1.00);font-size:38px;letter-spacing:-1px;font-family:Figtree_800ExtraBold;font-weight:normal">A</div></div><div dir="auto" class="css-146c3p1" style="color:rgba(32,41,76,1.00);font-size:22px;margin-top:20px;letter-spacing:-0.4px;font-family:Figtree_800ExtraBold;font-weight:normal">Align</div><div dir="auto" class="css-146c3p1" style="color:rgba(103,107,137,1.00);font-size:14px;margin-top:6px;font-family:Figtree_400Regular;font-weight:normal">Signing you in…</div></div></div></div><!--/$--></div></div><script src="/_expo/static/js/web/entry-dd53d168269622a281661a81e5bc6c33.js" defer></script>
+<link rel="stylesheet" href="/_expo/static/css/global-df0c9fa526779d763b5149d24cbbe3f9.css">
+  <!-- iOS Native & Dynamic Island Optimization -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Align">
+  <meta name="theme-color" content="#0E1325">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="apple-touch-fullscreen" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="152x152" href="/icon-192.png">
+  <link rel="apple-touch-startup-image" href="/icon-512.png">
+
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      height: 100%;
+      overscroll-behavior-y: none;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-font-smoothing: antialiased;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+      overflow: hidden;
+      /* Scrolling only: no pinch zoom (Android Chrome) or double-tap zoom and its tap delay */
+      touch-action: pan-x pan-y;
+      overscroll-behavior: none;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+    #root {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    input, textarea {
+      user-select: auto;
+      -webkit-user-select: auto;
+    }
+    input, textarea, select { font-size: 16px; }
+    :focus-visible { outline: 2px solid #7F3DFF; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+    /* iOS standalone bug: the window is laid out safe-area-top shorter than the screen but drawn from y=0,
+       so the bottom strip stays unpainted. Fixed-position boxes don't extend the document, so give it real
+       (in-flow) height to the full screen. Toggled by the script below only when the bug is detected. */
+    html.ios-gap-fix, html.ios-gap-fix body {
+      position: relative;
+      top: auto;
+      bottom: auto;
+      height: var(--ios-fill-h);
+    }
+    html.ios-gap-fix #root {
+      bottom: auto;
+      height: var(--ios-fill-h);
+    }
+    /* iOS Install banner styling */
+    #ios-install-banner {
+      position: fixed;
+      bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+      left: 16px;
+      right: 16px;
+      max-width: 440px;
+      margin: 0 auto;
+      background: rgba(24, 23, 31, 0.97);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid #2A2933;
+      border-radius: 22px;
+      padding: 16px 18px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+      z-index: 999999;
+      display: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      animation: iosBannerSlideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes iosBannerSlideUp {
+      from { transform: translateY(120px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+  </style>
+
+  <script>
+    // iOS Safari ignores user-scalable=no: stop pinch zoom so the app stays put
+    ['gesturestart', 'gesturechange'].forEach(function (t) {
+      document.addEventListener(t, function (e) { e.preventDefault(); }, { passive: false });
+    });
+  </script>
+
+  <script>
+    // iOS standalone bottom-gap workaround (see .ios-gap-fix above)
+    (function() {
+      var mq = window.matchMedia && window.matchMedia('(display-mode: standalone)');
+      if (!(window.navigator.standalone === true || (mq && mq.matches))) return;
+      if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+      var on = false;
+      // Decide from sizes only (the safe-area inset can still read 0 this early when opening from the
+      // offline cache). Once on, stay on until landscape: applying the fix changes the reported sizes, and
+      // re-deciding from those made the layout flip back and forth.
+      function fit() {
+        var de = document.documentElement;
+        var portrait = window.innerWidth < window.innerHeight;
+        if (!portrait) {
+          if (on) { de.classList.remove('ios-gap-fix'); on = false; }
+          return;
+        }
+        if (on) return;
+        var full = Math.max(window.screen.height, window.screen.width);
+        if (window.innerHeight <= full - 40) {
+          de.style.setProperty('--ios-fill-h', full + 'px');
+          de.classList.add('ios-gap-fix');
+          on = true;
+        }
+      }
+      // The taller document can scroll by the gap height; keep it pinned unless an input is being edited
+      function unscroll() {
+        var a = document.activeElement;
+        if ((window.scrollY || window.scrollX) && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) window.scrollTo(0, 0);
+      }
+      fit();
+      document.addEventListener('DOMContentLoaded', fit);
+      window.addEventListener('load', fit);
+      window.addEventListener('pageshow', fit);
+      window.addEventListener('orientationchange', function() { setTimeout(fit, 300); });
+      window.addEventListener('scroll', unscroll, { passive: true });
+      document.addEventListener('focusout', function() { setTimeout(unscroll, 50); });
+    })();
+
+    // URL phone login helper
+    try {
+      var params = new URLSearchParams(window.location.search);
+      var phoneParam = params.get('phone');
+      if (phoneParam) {
+        localStorage.setItem('planner_user_phone', phoneParam);
+      }
+    } catch(e) {}
+
+    // Auto-updater for iOS Standalone PWA
+    (function() {
+      var isStandalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      // Once the service worker controls the page it brings new builds itself (see below); this is for the first open
+      if (isStandalone && !(navigator.serviceWorker && navigator.serviceWorker.controller)) {
+        fetch('/?_cb=' + Date.now(), { cache: 'no-store' })
+          .then(function(r) { return r.text(); })
+          .then(function(html) {
+            var m = html.match(/entry-([a-f0-9]+).js/);
+            if (m && m[0] && !document.documentElement.innerHTML.includes(m[0])) {
+              // Once per new build: the saved copy can still be the old one for a moment, which must not loop
+              var seen = null;
+              try { seen = sessionStorage.getItem('align_reloaded_for'); sessionStorage.setItem('align_reloaded_for', m[0]); } catch (e) {}
+              if (seen !== m[0]) window.location.reload(true);
+            }
+          })
+          .catch(function() {});
+      }
+    })();
+
+    // Cache purger
+    if ('caches' in window) {
+      caches.keys().then(function(keys) {
+        keys.forEach(function(k) {
+          if (k.includes('next') || k.includes('workbox') || k.includes('pages')) {
+            caches.delete(k);
+          }
+        });
+      });
+    }
+    // Offline support: register the service worker (it caches the app shell; see Step 4 of prepare-expo-web.js).
+    if ('serviceWorker' in navigator) {
+      // A new build installs in the background (its files are saved before it takes over); when it does, reload once
+      // into it. The page opens from the saved copy first, so opening is instant.
+      var hadController = !!navigator.serviceWorker.controller;
+      var swReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function() {
+        if (!hadController || swReloaded) return;
+        swReloaded = true;
+        window.location.reload();
+      });
+      window.addEventListener('load', function() {
+        navigator.serviceWorker.register('/sw.js').then(function(reg) { return reg.update(); }).catch(function() {});
+      });
+    }
+
+    // iOS Install to Home Screen Prompt Logic
+    document.addEventListener('DOMContentLoaded', function() {
+      var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+      var isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+      var dismissed = sessionStorage.getItem('dismiss_ios_install') === 'true';
+
+      if (isIOS && !isStandalone && !dismissed) {
+        var banner = document.getElementById('ios-install-banner');
+        if (banner) {
+          banner.style.display = 'block';
+        }
+      }
+    });
+
+    function dismissIosInstall() {
+      sessionStorage.setItem('dismiss_ios_install', 'true');
+      var banner = document.getElementById('ios-install-banner');
+      if (banner) banner.style.display = 'none';
+    }
+  </script>
+</head><body><div id="root"><div class="css-g5y9jx r-13awgt0"><!--$--><div class="css-g5y9jx r-13awgt0"><div class="css-g5y9jx" style="flex:1"><div aria-label="Align is starting. Signing you in…" role="progressbar" class="css-g5y9jx r-1awozwy r-13awgt0 r-1777fci" style="background-color:rgba(240,241,245,1.00)"><div class="css-g5y9jx r-1awozwy r-4zvafu r-1s5nyi r-1777fci r-1kesqaa" style="background-color:rgba(32,41,76,1.00);transform:scale(1);opacity:0.5"><div dir="auto" class="css-146c3p1" style="color:rgba(255,255,255,1.00);font-size:38px;letter-spacing:-1px;font-family:Figtree_800ExtraBold;font-weight:normal">A</div></div><div dir="auto" class="css-146c3p1" style="color:rgba(32,41,76,1.00);font-size:22px;margin-top:20px;letter-spacing:-0.4px;font-family:Figtree_800ExtraBold;font-weight:normal">Align</div><div dir="auto" class="css-146c3p1" style="color:rgba(103,107,137,1.00);font-size:14px;margin-top:6px;font-family:Figtree_400Regular;font-weight:normal">Signing you in…</div></div></div></div><!--/$--></div></div><script src="/_expo/static/js/web/entry-e4cd97a5d3fdd18c25e2347bf0e05daa.js" defer></script>
+
+<div id="ios-install-banner">
+  <div style="display:flex; align-items:flex-start; gap:14px;">
+    <img src="/apple-touch-icon.png" style="width:48px; height:48px; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.3); flex-shrink:0;" />
+    <div style="flex:1;">
+      <div style="font-weight:700; font-size:15px; color:#FFFFFF; margin-bottom:4px;">Install Align on iOS</div>
+      <div style="font-size:13px; color:#B4B4C4; line-height:1.45;">
+        Keep your planner a tap away:
+        <div style="margin-top:6px; font-weight:500; color:#FFFFFF;">
+          1. Tap <strong>Share</strong> <span style="display:inline-block; font-size:15px;">⎋</span> at the bottom
+          <br>
+          2. Tap <strong>Add to Home Screen ⊞</strong>
+        </div>
+      </div>
+    </div>
+    <button onclick="dismissIosInstall()" style="background:none; border:none; color:#8E8EA3; font-size:20px; line-height:1; padding:2px 6px; cursor:pointer;">✕</button>
+  </div>
+  <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:8px;">
+    <button onclick="dismissIosInstall()" style="background:#7F3DFF; color:#FFFFFF; border:none; border-radius:16px; padding:8px 18px; font-weight:700; font-size:13px; cursor:pointer;">Got It</button>
+  </div>
+</div>
 </body></html>

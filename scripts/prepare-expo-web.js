@@ -420,16 +420,26 @@ self.addEventListener('activate', (e) => {
 });
 
 // Push notifications (card dues, tasks): the server sends an encrypted { title, body, url, tag }; show it, and open the app on tap.
+// iOS Safari revokes Web Push permission if a push event completes without showing a notification, so showNotification
+// is ALWAYS called — even when event.data is missing or event.data.json() throws — falling back to a default title/body.
 self.addEventListener('push', (e) => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: 'Align', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Align', {
-    body: d.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: d.tag || undefined,
-    data: { url: d.url || '/' },
-  }));
+  e.waitUntil((async () => {
+    let d = { title: 'Align', body: 'You have an update' };
+    try {
+      if (e.data) {
+        d = await e.data.json();
+      }
+    } catch (_) {
+      d = { title: 'Align', body: 'You have an update' };
+    }
+    await self.registration.showNotification(d.title || 'Align', {
+      body: d.body || 'You have an update',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: d.tag || undefined,
+      data: { url: d.url || '/' },
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (e) => {

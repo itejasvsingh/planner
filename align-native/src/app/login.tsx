@@ -4,6 +4,7 @@ import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWebSafeAreaInsets } from '@/lib/webSafeArea';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
 import { finishGoogleRedirect, signInWithGoogle } from '@/lib/google-auth';
@@ -187,7 +188,8 @@ export default function LoginScreen() {
   // Signed in with Google, number not verified yet: same code flow, then it is linked to the account.
   const linking = Boolean(firebaseUser && needsPhoneSetup);
   const insets = useSafeAreaInsets();
-  const topPadding = Platform.OS === 'web' ? insets.top + 8 : Math.max(insets.top, 52);
+  const webTop = useWebSafeAreaInsets().top;
+  const topPadding = Platform.OS === 'web' ? Math.max(insets.top, webTop) + 8 : Math.max(insets.top, 52);
   const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }];
   const subtitle = linking
     ? 'Verify your phone number to continue.'
