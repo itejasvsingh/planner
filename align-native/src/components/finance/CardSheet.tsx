@@ -24,12 +24,13 @@ const num = (s: string) => {
  * A credit card: what's owed and when, the transactions made with it, and editing (name, last digits,
  * this statement's amounts and due date, paid, hidden). `card` null = adding a card by hand.
  */
-export default function CardSheet({ phone, card, visible, onClose, onEditTransaction }: {
+export default function CardSheet({ phone, card, visible, onClose, onEditTransaction, onSaved }: {
   phone: string | null;
   card: CardSummary | null;
   visible: boolean;
   onClose: () => void;
   onEditTransaction: (item: any) => void;
+  onSaved?: () => void;
 }) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
@@ -73,6 +74,7 @@ export default function CardSheet({ phone, card, visible, onClose, onEditTransac
     try {
       await fn();
       await refreshCards(phone);
+      if (onSaved) onSaved();
       if (close) onClose();
       else setEditing(false);
     } catch (e) {

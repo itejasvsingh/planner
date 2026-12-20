@@ -76,6 +76,7 @@ export default function WalletScreen() {
   };
   const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
   const [cardBusy, setCardBusy] = useState<string | null>(null);
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
 
   const runCard = async (key: string, fn: () => Promise<unknown>) => {
     setCardBusy(key);
@@ -88,8 +89,19 @@ export default function WalletScreen() {
 
   const [stmtLists, setStmtLists] = useState<StatementLists | null>(null);
   useEffect(() => {
-    gmailStatements().then(setStmtLists).catch(() => setStmtLists(null));
+    whenSignedIn(() => {
+      gmailStatements().then(setStmtLists).catch(() => setStmtLists(null));
+    });
   }, []);
+  const status = stmtLists == null ? null : 'loaded';
+  useEffect(() => {
+    if (status !== null) {
+      setLoadTimedOut(false);
+      return;
+    }
+    const t = setTimeout(() => setLoadTimedOut(true), 8000);
+    return () => clearTimeout(t);
+  }, [status]);
 
   useEffect(() => {
     whenSignedIn(() => {
@@ -168,25 +180,26 @@ export default function WalletScreen() {
                   const buttonText = isPaid ? 'Remind me' : 'Mark paid';
                   const action = isPaid ? { remind: true } : { paid: true };
                   return (
-                    <Pressable
-                      key={card.key}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${cardTitle(card)}: ${strip ? strip.text : ''}. ${buttonText}`}
-                      onPress={() => setSheetCard(card)}
-                      hitSlop={8}
-                      style={[styles.tabRow, { borderBottomColor: c.border }]}
-                    >
-                      <View style={[styles.icon, { backgroundColor: strip ? (strip.tone === 'overdue' ? c.expenseSoft : strip.tone === 'due' ? c.warningSoft : c.accentSoft) : c.backgroundMuted }]}>
-                        <CreditCard color={tone} size={16} />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.tabRowTitle, { color: c.text }]}>{cardTitle(card)}</Text>
-                        {strip && <Text style={[styles.tabRowSub, { color: tone, fontWeight: '700' }]}>{strip.text}</Text>}
-                      </View>
+                    <View key={card.key} style={[styles.tabRow, { borderBottomColor: c.border }]}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${cardTitle(card)}: ${strip ? strip.text : ''}`}
+                        onPress={() => setSheetCard(card)}
+                        hitSlop={8}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                      >
+                        <View style={[styles.icon, { backgroundColor: strip ? (strip.tone === 'overdue' ? c.expenseSoft : strip.tone === 'due' ? c.warningSoft : c.accentSoft) : c.backgroundMuted }]}>
+                          <CreditCard color={tone} size={16} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.tabRowTitle, { color: c.text }]}>{cardTitle(card)}</Text>
+                          {strip && <Text style={[styles.tabRowSub, { color: tone, fontWeight: '700' }]}>{strip.text}</Text>}
+                        </View>
+                      </Pressable>
                       <Pressable accessibilityRole="button" accessibilityLabel={`${buttonText} ${cardTitle(card)}`} onPress={() => void runCard(card.key, () => editCard(card.key, action))} hitSlop={6} style={[styles.rowButton, { backgroundColor: isPaid ? c.backgroundMuted : c.accentFill }]}>
                         <Text style={{ color: isPaid ? c.textSecondary : c.onAccent, fontWeight: '700', fontSize: 12 }}>{cardBusy === card.key ? 'Saving…' : buttonText}</Text>
                       </Pressable>
-                    </Pressable>
+                    </View>
                   )
                 })
               )}
@@ -257,6 +270,17 @@ export default function WalletScreen() {
       </Modal>
 
       <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} />
+      <CardSheet
+        phone={phone}
+        visible={sheetCard !== null}
+        card={sheetCard}
+        onClose={() => setSheetCard(null)}
+        onEditTransaction={setEditing}
+        onSaved={async () => {
+          setSheetCard(null);
+          await refreshCards(phone);
+        }}
+      />
     </>
   );
 }
