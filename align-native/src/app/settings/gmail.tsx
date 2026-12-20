@@ -67,6 +67,7 @@ export default function GmailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ gmail?: string }>();
   const [status, setStatus] = useState<GmailStatus | null>(null);
+  const [statusTimedOut, setStatusTimedOut] = useState(false);
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmOff, setConfirmOff] = useState(false);
@@ -85,12 +86,22 @@ export default function GmailScreen() {
   }, []);
 
   const load = useCallback(async () => {
+    setStatusTimedOut(false);
     try {
       setStatus(await gmailStatus());
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
     }
   }, []);
+
+  useEffect(() => {
+    if (status !== null) {
+      setStatusTimedOut(false);
+      return;
+    }
+    const t = setTimeout(() => setStatusTimedOut(true), 8000);
+    return () => clearTimeout(t);
+  }, [status]);
 
   const syncNow = useCallback(async (quiet = false) => {
     setBusy('sync');
@@ -199,7 +210,17 @@ export default function GmailScreen() {
       ) : null}
 
       {status === null ? (
-        <ActivityIndicator color={c.accent} style={{ marginTop: 24 }} />
+        statusTimedOut ? (
+          <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border, alignItems: 'center' }]}>
+            <Text style={[styles.body, { color: c.textSecondary, textAlign: 'center' }]}>
+              Taking longer than usual to check Gmail status.
+            </Text>
+            <Button c={c} label="Retry" onPress={() => void load()} icon={<RefreshCw color={c.accent} size={17} />} />
+            <Button c={c} primary label="Connect Gmail" busy={busy === 'connect'} onPress={() => void connect()} icon={<Mail color={c.onAccent} size={18} />} />
+          </View>
+        ) : (
+          <ActivityIndicator color={c.accent} style={{ marginTop: 24 }} />
+        )
       ) : connected ? (
         <>
         <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>

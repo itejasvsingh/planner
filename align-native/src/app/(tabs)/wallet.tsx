@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CreditCard } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Colors, Radius, Type } from '@/constants/theme';
@@ -88,11 +88,16 @@ export default function WalletScreen() {
   };
 
   const [stmtLists, setStmtLists] = useState<StatementLists | null>(null);
-  useEffect(() => {
+  const loadStatements = useCallback(() => {
+    setLoadTimedOut(false);
     whenSignedIn(() => {
       gmailStatements().then(setStmtLists).catch(() => setStmtLists(null));
     });
   }, []);
+
+  useEffect(() => {
+    loadStatements();
+  }, [loadStatements]);
   const status = stmtLists == null ? null : 'loaded';
   useEffect(() => {
     if (status !== null) {
@@ -224,7 +229,18 @@ export default function WalletScreen() {
             </View>
           )}
           {tab === 'statements' && (
-            stmtLists == null ? null : (
+            stmtLists == null ? (
+              <View style={styles.empty}>
+                <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>
+                  {loadTimedOut ? 'Taking longer than usual to load statements.' : 'Loading statements…'}
+                </Text>
+                {loadTimedOut && (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Retry loading statements" onPress={loadStatements} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill }]}>
+                    <Text style={{ color: c.accentFill, fontWeight: '700', fontSize: 14 }}>Retry</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : (
               stmtLists.read && stmtLists.read.length > 0 ? (
                 <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
               ) : (
