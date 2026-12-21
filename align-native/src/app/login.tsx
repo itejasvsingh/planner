@@ -37,7 +37,7 @@ export default function LoginScreen() {
     if (linking) return 'whatsapp';
     const requested = params.mode || getPendingPinResetModeSync();
     if (requested === 'email' || requested === 'whatsapp') return requested;
-    return params.tab === 'signup' ? 'whatsapp' : 'pin';
+    return params.tab === 'signup' ? 'email' : 'pin';
   };
 
   const [authTab, setAuthTab] = useState<'login' | 'signup'>(initialTab);
@@ -108,7 +108,7 @@ export default function LoginScreen() {
     setStep('enter');
     setError(null);
     if (next === 'signup') {
-      setMode((m) => (m === 'email' ? 'email' : 'whatsapp'));
+      setMode((m) => (m === 'whatsapp' ? 'whatsapp' : 'email'));
     } else {
       setMode('pin');
     }
