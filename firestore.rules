@@ -8,16 +8,13 @@ service cloud.firestore {
     function isOwner(ownerId) {
       return request.auth != null && (
         ownerId == request.auth.uid ||
-        ('phones' in request.auth.token && ownerId in request.auth.token.phones) ||
-        ownerId in ['8130595547', '918130595547', '+918130595547']
+        ('phones' in request.auth.token && ownerId in request.auth.token.phones)
       );
     }
 
-    // App PIN store: any signed-in user (incl. anonymous PIN login) can read the PIN for their phone.
-    // Writes and listing are never allowed from the client.
+    // Account login PINs are server-only (Admin SDK reads/writes hashed PINs).
     match /pin_logins/{phone} {
-      allow get: if request.auth != null;
-      allow list, write: if false;
+      allow read, write: if false;
     }
 
     // Profile. The phone field is written by the server after verification, never by the app.
