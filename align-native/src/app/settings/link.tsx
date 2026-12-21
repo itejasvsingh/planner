@@ -5,6 +5,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { Check } from 'lucide-react-native';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
+import { useRouter } from 'expo-router';
 
 const isStandIn = (p: string | null) => /^910\d{9}$/.test(String(p || ''));
 const mask = (p: string) => `+${p.slice(0, p.length - 10)} ••••• ${p.slice(-5)}`;
@@ -16,6 +17,7 @@ const mask = (p: string) => `+${p.slice(0, p.length - 10)} ••••• ${p.s
  */
 export default function LinkScreen() {
   const theme = useTheme();
+  const router = useRouter();
   const { phone, firebaseUser, sendCode, verifyCode, sendEmailCode, linkEmail } = usePhone();
   const [email, setEmail] = useState<string | null>(null);
   // Reads the account's email from its sign-in token; `force` fetches a fresh token (after linking)
@@ -128,6 +130,20 @@ export default function LinkScreen() {
         </View>
       ) : (
         <Text style={{ color: theme.textSecondary, marginTop: 24 }}>Sign in first to link a number and an email.</Text>
+      )}
+
+      {phone && phone !== 'guest' && (
+        <View style={{ marginTop: 24, gap: 10 }}>
+          <Text style={[styles.title, { color: theme.textSecondary, marginTop: 0 }]}>Login PIN</Text>
+          <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 18 }}>
+            Set or change your 4–8 digit Account Login PIN. This is separate from your device App Lock passcode.
+            Linking both phone and email lets you sign in and reset your PIN via either.
+          </Text>
+          <Pressable onPress={() => void router.push('/reset-pin' as any)}
+            style={[styles.button, { backgroundColor: theme.accentFill }]}>
+            <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 16 }}>Set or change Login PIN</Text>
+          </Pressable>
+        </View>
       )}
       {note ? <Text accessibilityLiveRegion="polite" style={{ color: note.ok ? theme.income : theme.expense, marginTop: 12, fontSize: 14 }}>{note.text}</Text> : null}
     </ScrollView>

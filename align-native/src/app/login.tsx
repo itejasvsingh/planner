@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { signInWithCustomToken } from 'firebase/auth';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
 import { finishGoogleRedirect, signInWithGoogle } from '@/lib/google-auth';
 import { normalizePhone } from '@/lib/phone';
-import { auth, db } from '@/lib/firebase';
-import { signInAnonymously } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { auth } from '@/lib/firebase';
+import { getPendingPinResetModeSync, isPendingPinResetSync, setPendingPinReset } from '@/lib/pin-reset-flag';
 
 const API_BASE = Platform.OS === 'web' ? '' : process.env.EXPO_PUBLIC_API_URL || '';
 const CODE_LEN = 6;
@@ -21,16 +21,25 @@ const masked = (p: string) => {
   return d.length > 10 ? `+${d.slice(0, d.length - 10)} ••••• ${d.slice(-5)}` : `••••• ${d.slice(-5)}`;
 };
 
-const PIN_PHONE = '918130595547'; // 8130595547 with country code
-
 export default function LoginScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, logout, loginWithLocalPhone } = usePhone();
+  const params = useLocalSearchParams<{ google?: string; mode?: string }>();
+  const { phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, logout } =
+    usePhone();
 
-  const [mode, setMode] = useState<'pin' | 'whatsapp' | 'email'>('pin');
+  const linking = Boolean(firebaseUser && needsPhoneSetup);
+  const initialMode = (): 'pin' | 'whatsapp' | 'email' => {
+    if (linking) return 'whatsapp';
+    const requested = params.mode || getPendingPinResetModeSync();
+    if (requested === 'email' || requested === 'whatsapp') return requested;
+    return 'pin';
+  };
+
+  const [mode, setMode] = useState<'pin' | 'whatsapp' | 'email'>(initialMode);
   const [step, setStep] = useState<'enter' | 'code'>('enter');
-  const [phoneInput, setPhoneInput] = useState(PIN_PHONE);
+  const [identifier, setIdentifier] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [pin, setPin] = useState('');
   const [code, setCode] = useState('');
@@ -41,12 +50,24 @@ export default function LoginScreen() {
   const [botNumber, setBotNumber] = useState<string | null>(null);
 
   useEffect(() => {
-    if (phone && !needsPhoneSetup) router.replace('/(tabs)');
+    if (phone && !needsPhoneSetup) {
+      router.replace((isPendingPinResetSync() ? '/reset-pin' : '/(tabs)') as any);
+    }
   }, [phone, needsPhoneSetup, router]);
 
   useEffect(() => {
-    if (lastPhone && !phoneInput) setPhoneInput(lastPhone);
-    // Prefill once when the saved number loads; don't overwrite what the user types.
+    if (linking && mode !== 'whatsapp') {
+      setMode('whatsapp');
+      setStep('enter');
+      setError(null);
+    }
+  }, [linking, mode]);
+
+  useEffect(() => {
+    if (lastPhone && !phoneInput && !identifier) {
+      setPhoneInput(lastPhone);
+      setIdentifier(lastPhone);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastPhone]);
 
@@ -65,6 +86,24 @@ export default function LoginScreen() {
     return () => clearTimeout(t);
   }, [wait]);
 
+  function openForgotPin() {
+    const raw = identifier.trim();
+    const target: 'email' | 'whatsapp' = raw.includes('@') ? 'email' : 'whatsapp';
+    if (target === 'email') setEmailInput(raw);
+    else if (raw) setPhoneInput(raw);
+    void setPendingPinReset(true, target);
+    setMode(target);
+    setStep('enter');
+    setError(null);
+  }
+
+  function switchMode(next: 'pin' | 'whatsapp' | 'email') {
+    if (next === 'pin') void setPendingPinReset(false);
+    setMode(next);
+    setStep('enter');
+    setError(null);
+  }
+
   async function requestCode() {
     if (mode === 'email') {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailInput.trim())) {
@@ -73,7 +112,7 @@ export default function LoginScreen() {
       }
       setBusy(true);
       setError(null);
-      const res = await sendEmailCode(emailInput);
+      const res = await sendEmailCode(emailInput.trim());
       setBusy(false);
       if (!res.ok) {
         setError(res.message);
@@ -84,7 +123,6 @@ export default function LoginScreen() {
       setWait(RESEND_SECONDS);
       return;
     }
-
     if (!phoneInput.trim()) {
       setError('Enter your WhatsApp number.');
       return;
@@ -110,187 +148,239 @@ export default function LoginScreen() {
     }
     setBusy(true);
     setError(null);
-    const res = mode === 'email' ? await verifyEmailCode(emailInput, value) : await verifyCode(phoneInput.trim(), value);
+    const res = mode === 'email' ? await verifyEmailCode(emailInput.trim(), value) : await verifyCode(phoneInput.trim(), value);
     setBusy(false);
-    if (!res.ok) setError(res.message);
+    if (!res.ok) {
+      setError(res.message);
+      return;
+    }
+    router.replace((isPendingPinResetSync() ? '/reset-pin' : '/(tabs)') as any);
   }
 
-  // PIN login: sign in anonymously with Firebase, verify PIN against Firestore pin_logins/918130595547
-  async function submitPin(value = pin) {
-    if (!value || value.length < 4) {
+  async function submitPin() {
+    const rawId = identifier.trim();
+    const rawPin = pin.trim();
+    if (!rawId) {
+      setError('Enter your phone number or email.');
+      return;
+    }
+    if (!/^\d{4,8}$/.test(rawPin)) {
       setError('Enter your PIN (4–8 digits).');
       return;
     }
+
     setBusy(true);
     setError(null);
-
     try {
-      // Sign in to Firebase anonymously if not already signed in
-      if (!auth.currentUser) {
-        await signInAnonymously(auth);
-      }
-
-      // Read the stored PIN from Firestore
-      const snap = await getDoc(doc(db, 'pin_logins', PIN_PHONE));
-      const storedPin = String(snap.data()?.pin ?? '');
-      if (storedPin !== value.trim()) {
-        setBusy(false);
-        setError('Incorrect PIN');
+      const resp = await fetch(`${API_BASE}/api/auth/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: rawId, pin: rawPin }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.customToken) {
+        setError(data?.error || 'Incorrect phone, email, or PIN.');
         return;
       }
-
-      // Save phone and unlock
-      try { localStorage.setItem('planner_user_phone', PIN_PHONE); } catch {}
-      try { localStorage.setItem('align_verified_phone', PIN_PHONE); } catch {}
-      loginWithLocalPhone(PIN_PHONE);
-      router.replace('/(tabs)');
-    } catch (err: any) {
-      console.error('PIN login error:', err);
-      setBusy(false);
-      setError(err?.code ? `${err.code}: ${err.message}` : err?.message || 'Something went wrong. Try again.');
-    }
-  }
-  // Back from Google (home-screen web app): finish signing in
-  const { google } = useLocalSearchParams<{ google?: string }>();
-  useEffect(() => {
-    if (!google || Platform.OS !== 'web') return;
-    setBusy(true);
-    void finishGoogleRedirect(String(google)).then(msg => {
-      if (msg) setError(msg);
-      setBusy(false);
-      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/login');
-    });
-  }, [google]);
-
-  async function handleGoogleSignIn() {
-    setBusy(true);
-    setError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
-      // Firebase's own messages are codes ("auth/unauthorized-domain"); say what to do instead
-      const plain: Record<string, string> = {
-        'auth/unauthorized-domain': 'Google sign-in isn’t switched on for this web address yet. Use “Send code on WhatsApp” for now.',
-        'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site and try again.',
-        'auth/operation-not-supported-in-this-environment': 'Google sign-in doesn’t work in the installed web app. Open the site in your browser, or use WhatsApp.',
-        'auth/network-request-failed': 'No connection. Check your internet and try again.',
-        'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
-      };
-      setError(plain[code] || 'Could not sign in with Google. Try again, or use “Send code on WhatsApp”.');
+      await setPendingPinReset(false);
+      await signInWithCustomToken(auth, data.customToken);
+    } catch {
+      setError('Could not sign in. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
   }
 
-  // Signed in with Google, number not verified yet: same code flow, then it is linked to the account.
-  const linking = Boolean(firebaseUser && needsPhoneSetup);
+  async function handleGoogleSignIn() {
+    setBusy(true);
+    setError(null);
+    try {
+      await setPendingPinReset(false);
+      await signInWithGoogle();
+    } catch (err: any) {
+      const errCode = String(err?.code || '');
+      if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') return;
+      const plain: Record<string, string> = {
+        'auth/unauthorized-domain': 'Google sign-in isn’t switched on for this web address yet. Use WhatsApp or Email for now.',
+        'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site and try again.',
+        'auth/operation-not-supported-in-this-environment': 'Google sign-in doesn’t work in the installed web app. Open the site in your browser, or use WhatsApp or Email.',
+        'auth/network-request-failed': 'No connection. Check your internet and try again.',
+        'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
+      };
+      setError(plain[errCode] || 'Could not sign in with Google. Try again, or use WhatsApp or Email.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!params.google || Platform.OS !== 'web') return;
+    setBusy(true);
+    void finishGoogleRedirect(String(params.google)).then((msg) => {
+      if (msg) setError(msg);
+      setBusy(false);
+      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/login');
+    });
+  }, [params.google]);
+
+
+  const pendingReset = isPendingPinResetSync();
   const insets = useSafeAreaInsets();
   const topPadding = Platform.OS === 'web' ? insets.top + 8 : Math.max(insets.top, 52);
-  const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }];
+  const inputStyle = [
+    styles.input,
+    { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border },
+  ];
+
+  const title = linking ? 'One last step' : pendingReset ? 'Reset your PIN' : 'Welcome to Align';
   const subtitle = linking
-    ? 'Verify your phone number to continue.'
+    ? 'Verify your WhatsApp number to continue.'
     : step === 'code'
       ? mode === 'email'
         ? `Enter the code emailed to ${emailInput.trim()}.`
         : `Enter the code sent on WhatsApp to ${masked(phoneInput)}.`
-      : `Enter your PIN for ${masked(phoneInput)}.`;
+      : pendingReset
+        ? 'Verify with your WhatsApp number or linked email to set a new PIN.'
+        : mode === 'pin'
+          ? 'Sign in with your phone number or email and PIN.'
+          : mode === 'email'
+            ? 'We’ll email you a 6-digit sign-in code.'
+            : 'We’ll send a 6-digit code on WhatsApp.';
 
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.background, paddingTop: topPadding }]}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.center}>
         
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: theme.text }]}>{linking ? 'One last step' : 'Welcome back!'}</Text>
-          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text>
-        </View>
+        <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
+            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text>
+          </View>
 
         {step === 'code' ? (
-          <View style={styles.formContainer}>
-            <Text style={[styles.inputLabel, { color: theme.text }]}>Enter verification code</Text>
-            <TextInput
-              accessibilityLabel="Verification code"
-              value={code}
-              onChangeText={(t) => {
-                const digits = t.replace(/\D/g, '').slice(0, CODE_LEN);
-                setCode(digits);
-                if (error) setError(null);
-              }}
-              placeholder="••••••"
-              placeholderTextColor={theme.textSecondary}
-              keyboardType="number-pad"
-              maxLength={CODE_LEN}
-              autoFocus
-              textAlign="center"
-              style={[inputStyle, styles.codeInput]}
-            />
-            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-            <PrimaryButton theme={theme} label="Verify" busy={busy} onPress={() => void submitCode()} />
-            <View style={styles.codeLinks}>
-              {wait > 0 ? (
-                <Text style={[styles.switchAccountText, { color: theme.textSecondary }]}>Resend in {wait}s</Text>
-              ) : (
-                <Pressable onPress={() => void requestCode()} style={styles.switchAccountBtn}>
-                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Resend code</Text>
+            <View style={styles.formContainer}>
+              <Text style={[styles.inputLabel, { color: theme.text }]}>Verification code</Text>
+              <TextInput
+                accessibilityLabel="Verification code"
+                value={code}
+                onChangeText={(t) => {
+                  const digits = t.replace(/\D/g, '').slice(0, CODE_LEN);
+                  setCode(digits);
+                  if (error) setError(null);
+                }}
+                placeholder="••••••"
+                placeholderTextColor={theme.textSecondary}
+                keyboardType="number-pad"
+                textContentType="oneTimeCode"
+                maxLength={CODE_LEN}
+                autoFocus
+                textAlign="center"
+                onSubmitEditing={() => void submitCode()}
+                style={[inputStyle, styles.codeInput]}
+              />
+              {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+              <PrimaryButton theme={theme} label="Verify" busy={busy} onPress={() => void submitCode()} />
+              {mode === 'whatsapp' && !viaTemplate && botNumber ? (
+                <Pressable onPress={() => void Linking.openURL(`https://wa.me/${botNumber}?text=hi`)}
+                  style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
+                >
+                  <Text style={[styles.buttonText, { color: theme.text }]}>Open Align on WhatsApp</Text>
                 </Pressable>
-              )}
-              <Pressable onPress={() => { setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Back</Text>
-              </Pressable>
+              ) : null}
+              <View style={styles.codeLinks}>
+                {wait > 0 ? (
+                  <Text style={[styles.switchAccountText, { color: theme.textSecondary }]}>Resend in {wait}s</Text>
+                ) : (
+                  <Pressable onPress={() => void requestCode()} style={styles.switchAccountBtn}>
+                    <Text style={[styles.switchAccountText, { color: theme.blue }]}>Resend code</Text>
+                  </Pressable>
+                )}
+                <Pressable onPress={() => { setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Back</Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
-        ) : mode === 'pin' ? (
+          ) : mode === 'pin' ? (
           <View style={styles.formContainer}>
-            {linking && firebaseUser?.email ? (
-              <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>Signed in as {firebaseUser.email}</Text>
-            ) : null}
-            <Text style={[styles.inputLabel, { color: theme.text }]}>Account PIN</Text>
-            <TextInput
-              accessibilityLabel="Account PIN"
-              value={pin}
-              onChangeText={(t) => {
-                const digits = t.replace(/\D/g, '').slice(0, 8);
-                setPin(digits);
-                if (error) setError(null);
-              }}
-              placeholder="••••"
-              placeholderTextColor={theme.textSecondary}
-              keyboardType="number-pad"
-              secureTextEntry
-              maxLength={8}
-              autoFocus
-              textAlign="center"
-              onSubmitEditing={() => void submitPin()}
-              style={[inputStyle, styles.codeInput]}
-            />
-            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-            <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
-            <View style={styles.codeLinks}>
-              <Pressable onPress={() => { setMode('whatsapp'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use WhatsApp instead</Text>
+              <Text style={[styles.inputLabel, { color: theme.text }]}>Phone number or Email</Text>
+              <TextInput
+                accessibilityLabel="Phone number or email"
+                value={identifier}
+                onChangeText={(t) => {
+                  setIdentifier(t);
+                  if (error) setError(null);
+                }}
+                placeholder="9876543210 or you@example.com"
+                placeholderTextColor={theme.textSecondary}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username"
+                style={inputStyle}
+              />
+
+              <Text style={[styles.inputLabel, { color: theme.text }]}>Login PIN</Text>
+              <TextInput
+                accessibilityLabel="Login PIN"
+                value={pin}
+                onChangeText={(t) => {
+                  setPin(t.replace(/\D/g, '').slice(0, 8));
+                  if (error) setError(null);
+                }}
+                placeholder="••••"
+                placeholderTextColor={theme.textSecondary}
+                keyboardType="number-pad"
+                secureTextEntry
+                maxLength={8}
+                textAlign="center"
+                onSubmitEditing={() => void submitPin()}
+                style={[inputStyle, styles.codeInput]}
+              />
+
+              {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+              <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+
+              <View style={styles.codeLinks}>
+                <Pressable onPress={() => void openForgotPin()} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Forgot PIN?</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.dividerRow}>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+                <Text style={[styles.dividerText, { color: theme.textSecondary }]}>OR CONTINUE WITH CODE</Text>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              </View>
+
+              <View style={styles.altRow}>
+                <Pressable onPress={() => void switchMode('whatsapp')}
+                  style={[styles.altBtn, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
+                >
+                  <Text style={[styles.altBtnText, { color: theme.text }]}>WhatsApp</Text>
+                </Pressable>
+                <Pressable onPress={() => void switchMode('email')}
+                  style={[styles.altBtn, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
+                >
+                  <Text style={[styles.altBtnText, { color: theme.text }]}>Email</Text>
+                </Pressable>
+              </View>
+
+              <Pressable onPress={() => void handleGoogleSignIn()}
+                disabled={busy}
+                style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
+              >
+                <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
               </Pressable>
             </View>
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={[styles.dividerText, { color: theme.textSecondary }]}>Or sign in with</Text>
-              <View style={styles.dividerLine} />
-            </View>
-            <Pressable onPress={handleGoogleSignIn} disabled={busy} style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
-              <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
-            </Pressable>
-            <View style={[styles.codeLinks, { marginTop: 12 }]}>
-              <Pressable onPress={() => { setMode('email'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Sign in with Email</Text>
-              </Pressable>
-              <Pressable onPress={() => { setMode('whatsapp'); setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
-                <Text style={[styles.switchAccountText, { color: theme.blue }]}>Send code on WhatsApp</Text>
-              </Pressable>
-            </View>
-          </View>
         ) : (
           <View style={styles.formContainer}>
+            {linking && firebaseUser?.email ? (
+              <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>
+                Signed in as {firebaseUser.email}
+              </Text>
+            ) : null}
+
             {mode === 'email' ? (
               <>
                 <Text style={[styles.inputLabel, { color: theme.text }]}>Email</Text>
@@ -308,6 +398,7 @@ export default function LoginScreen() {
                   autoCorrect={false}
                   autoComplete="email"
                   autoFocus
+                  onSubmitEditing={() => void requestCode()}
                   style={inputStyle}
                 />
               </>
@@ -326,26 +417,46 @@ export default function LoginScreen() {
                   keyboardType="phone-pad"
                   autoComplete="tel"
                   autoFocus
+                  onSubmitEditing={() => void requestCode()}
                   style={inputStyle}
                 />
               </>
             )}
+
             {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
             <PrimaryButton theme={theme} label="Send code" busy={busy} onPress={() => void requestCode()} />
+
+            {linking ? (
+              <View style={styles.codeLinks}>
+                <Pressable onPress={() => void logout()} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use a different account</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.codeLinks}>
+                <Pressable onPress={() => void switchMode(mode === 'email' ? 'whatsapp' : 'email')}
+                  style={styles.switchAccountBtn}
+                >
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>
+                    {mode === 'email' ? 'Use WhatsApp instead' : 'Use Email instead'}
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => void switchMode('pin')} style={styles.switchAccountBtn}>
+                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Login with PIN</Text>
+                </Pressable>
+              </View>
+            )}
           </View>
         )}
-      </KeyboardAvoidingView>
-    </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  </View>
   );
 }
 
 function PrimaryButton({ theme, label, busy, onPress }: { theme: ReturnType<typeof useTheme>; label: string; busy: boolean; onPress: () => void }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      disabled={busy}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={busy}
       style={({ pressed }) => [styles.button, { backgroundColor: theme.accentFill, opacity: pressed || busy ? 0.8 : 1 }]}
     >
       {busy ? <ActivityIndicator color={theme.onAccent} /> : <Text style={[styles.buttonText, { color: theme.onAccent }]}>{label}</Text>}
@@ -355,112 +466,26 @@ function PrimaryButton({ theme, label, busy, onPress }: { theme: ReturnType<type
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  center: {
-    flex: 1,
-    paddingHorizontal: 24,
-    justifyContent: 'center',
-    paddingTop: 40,
-  },
-  header: {
-    alignItems: 'flex-start',
-    width: '100%',
-    maxWidth: 340,
-    alignSelf: 'center',
-    marginBottom: 40,
-  },
-  formContainer: {
-    width: '100%',
-    maxWidth: 340,
-    alignSelf: 'center',
-  },
-  inputLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    marginBottom: 8,
-    marginLeft: 4,
-  },
+  center: { flexGrow: 1, paddingHorizontal: 24, justifyContent: 'center', paddingTop: 24, paddingBottom: 40 },
+  header: { alignItems: 'flex-start', width: '100%', maxWidth: 340, alignSelf: 'center', marginBottom: 32 },
+  formContainer: { width: '100%', maxWidth: 340, alignSelf: 'center' },
+  inputLabel: { fontSize: 14, fontWeight: '600', marginBottom: 8, marginLeft: 4 },
   title: { fontSize: 32, fontWeight: '800', letterSpacing: -0.5, marginBottom: 8 },
-  subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: 'left',
-    maxWidth: 300,
-  },
-  accountBadge: {
-    fontSize: 13,
-    marginBottom: 16,
-    textAlign: 'center',
-  },
-  input: {
-    width: '100%',
-    maxWidth: 340,
-    fontSize: 18,
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  button: {
-    width: '100%',
-    maxWidth: 340,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  buttonText: { fontSize: 16, fontWeight: '800' },
-  googleButton: {
-    width: '100%',
-    maxWidth: 340,
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  googleButtonContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  googleIconText: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#4285F4',
-  },
-  googleButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  subtitle: { fontSize: 15, lineHeight: 22, textAlign: 'left', maxWidth: 320 },
+  accountBadge: { fontSize: 13, marginBottom: 16, textAlign: 'center' },
+  input: { width: '100%', maxWidth: 340, fontSize: 16, padding: 15, borderRadius: 12, borderWidth: 1, marginBottom: 12 },
+  button: { width: '100%', maxWidth: 340, padding: 16, borderRadius: 12, alignItems: 'center' },
+  buttonText: { fontSize: 16, fontWeight: '700' },
   error: { fontSize: 14, fontWeight: '600', textAlign: 'center', marginBottom: 12, maxWidth: 340 },
-  switchAccountBtn: {
-    marginTop: 20,
-    padding: 8,
-  },
-  switchAccountText: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    width: '100%',
-    maxWidth: 340,
-    marginVertical: 20,
-    gap: 12,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    opacity: 0.6,
-  },
-  dividerText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
+  switchAccountBtn: { marginTop: 14, padding: 6 },
+  switchAccountText: { fontSize: 14, fontWeight: '600' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', width: '100%', maxWidth: 340, marginVertical: 18, gap: 10 },
+  dividerLine: { flex: 1, height: 1, opacity: 0.8 },
+  dividerText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
+  altRow: { flexDirection: 'row', gap: 10, width: '100%' },
+  altBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, borderWidth: 1, alignItems: 'center' },
+  altBtnText: { fontSize: 15, fontWeight: '600' },
   codeInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
-  hint: { fontSize: 13, lineHeight: 18, textAlign: 'center', maxWidth: 320, marginTop: 14 },
-  codeLinks: { flexDirection: 'row', gap: 24, marginTop: 4 },
+  codeLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 18, marginTop: 4, justifyContent: 'center' },
   waButton: { width: '100%', maxWidth: 340, padding: 14, borderRadius: 12, borderWidth: 1, alignItems: 'center', marginTop: 12 },
 });

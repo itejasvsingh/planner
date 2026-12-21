@@ -1,5 +1,5 @@
 import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { db } from './firebase';
+import { db, FieldValue } from './firebase';
 import { getPhoneVariants } from './phone';
 
 /**
@@ -72,5 +72,18 @@ export async function mergeAccounts(from: string, to: string, firestore: Firesto
   // Any email that pointed at the stand-in now points at the real number
   const ids = await firestore.collection('email_identities').where('phone', '==', from).get();
   for (const d of ids.docs) await d.ref.update({ phone: to });
+
+  // Migrate the stand-in's login PIN (if any) to the real number. Keep the real number's
+  // pinHash if it already has one; otherwise take the stand-in's. Then delete the stand-in doc.
+  const fromPin = firestore.collection('pin_logins').doc(from);
+  const toPin = firestore.collection('pin_logins').doc(to);
+  const [fsnap, tsnap] = await Promise.all([fromPin.get(), toPin.get()]);
+  if (fsnap.exists) {
+    const pinHash = String(fsnap.data()?.pinHash || fsnap.data()?.pin || '');
+    if (pinHash && !tsnap.exists) {
+      await toPin.set({ pinHash, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    await fromPin.delete();
+  }
   return { items };
 }

@@ -14,6 +14,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 import { ThemeModeProvider, useThemeMode } from '@/lib/theme-context';
 import { Colors } from '@/constants/theme';
 import { PhoneProvider, usePhone } from '@/lib/phone-context';
+import { isPendingPinResetSync, loadPendingPinReset } from '@/lib/pin-reset-flag';
 import LockScreen from '@/components/LockScreen';
 import PwaUpdateBanner from '@/components/PwaUpdateBanner';
 import { isSecurityEnabled } from '@/lib/auth';
@@ -39,6 +40,7 @@ function RootNav() {
   const [securityReady, setSecurityReady] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean | null>(null);
+  const [resetFlagReady, setResetFlagReady] = useState(false);
 
   useEffect(() => {
     isSecurityEnabled().then(enabled => {
@@ -54,35 +56,42 @@ function RootNav() {
   }, [segments]);
 
   useEffect(() => {
-    if (!ready || !securityReady || hasSeenOnboarding === null || !fontsDone) return;
+    void loadPendingPinReset().then(() => setResetFlagReady(true));
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !securityReady || hasSeenOnboarding === null || !fontsDone || !resetFlagReady) return;
     
     // Auth guard routing
-    const inTabsGroup = segments[0] === '(tabs)';
-    const inSettingsGroup = segments[0] === 'settings' || (segments as string[])[0] === 'buy';
-    
+    const seg = (segments as string[])[0];
+    const inTabsGroup = seg === '(tabs)';
+    const inSettingsGroup = seg === 'settings' || seg === 'buy' || seg === 'reset-pin';
+    const pendingReset = isPendingPinResetSync();
+
     // First, handle onboarding flow
     if (!hasSeenOnboarding && !phone) {
-      if ((segments as string[])[0] !== 'welcome' && (segments as string[])[0] !== 'onboarding') {
+      if (seg !== 'welcome' && seg !== 'onboarding') {
         router.replace('/welcome' as any);
       }
       return;
     }
-    
-    // Once onboarded, regular auth logic
-    if (!phone && inTabsGroup) {
+
+    if (!phone && (inTabsGroup || seg === 'reset-pin')) {
       router.replace('/login');
-    } else if (phone && !inTabsGroup && !inSettingsGroup ) {
+    } else if (phone && pendingReset && seg !== 'reset-pin') {
+      router.replace('/reset-pin' as any);
+    } else if (phone && !pendingReset && !inTabsGroup && !inSettingsGroup) {
       router.replace('/(tabs)');
     }
-  }, [ready, securityReady, phone, segments, hasSeenOnboarding, fontsDone]);
+  }, [ready, securityReady, phone, segments, hasSeenOnboarding, fontsDone, resetFlagReady]);
 
   useEffect(() => {
-    if (ready && securityReady && hasSeenOnboarding !== null && fontsDone) {
+    if (ready && securityReady && hasSeenOnboarding !== null && fontsDone && resetFlagReady) {
       void SplashScreen.hideAsync();
     }
-  }, [ready, securityReady, hasSeenOnboarding, fontsDone]);
+  }, [ready, securityReady, hasSeenOnboarding, fontsDone, resetFlagReady]);
 
-  if (!ready || !securityReady || hasSeenOnboarding === null || !fontsDone) {
+  if (!ready || !securityReady || hasSeenOnboarding === null || !fontsDone || !resetFlagReady) {
     const waitingFor = !ready ? 'Signing you in…' : !securityReady ? 'Checking your lock…' : 'Getting things ready…';
     return <AppLoading scheme={colorScheme} waitingFor={waitingFor} />;
   }
@@ -98,6 +107,7 @@ function RootNav() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="login" />
+        <Stack.Screen name="reset-pin" />
         <Stack.Screen name="buy" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
       </Stack>

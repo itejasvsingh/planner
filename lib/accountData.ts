@@ -68,6 +68,7 @@ export async function deleteAccount(phone: string, uid: string): Promise<{ items
   await db.collection('user_sessions').doc(phone).delete();
   for (const col of ['money_accounts', 'gmail_links', 'push_subscriptions']) await deleteTree(db.collection(col).doc(phone));
   await db.collection('auth_codes').doc(phone).delete().catch(() => {});
+  await db.collection('pin_logins').doc(phone).delete().catch(() => {});
 
   // Email sign-ins that pointed at this number, and the stand-in number if this was an email-only account
   const ids = await db.collection('email_identities').where('phone', '==', phone).get();

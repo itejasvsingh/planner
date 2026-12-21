@@ -23,6 +23,7 @@ const nextConfig: NextConfig = {
         { source: '/buy', destination: '/_web/buy.html' },
         { source: '/settings/link', destination: '/_web/settings/link.html' },
         { source: '/settings/data', destination: '/_web/settings/data.html' },
+        { source: '/reset-pin', destination: '/_web/reset-pin.html' },
       ],
       afterFiles: [],
       fallback: [

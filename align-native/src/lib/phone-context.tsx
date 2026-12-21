@@ -39,7 +39,7 @@ type PhoneContextValue = {
 
 const PhoneContext = createContext<PhoneContextValue | null>(null);
 
-async function post(path: string, body: unknown, idToken?: string) {
+async function post(path: string, body: unknown, idToken?: string): Promise<any> {
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method: 'POST',
@@ -72,23 +72,22 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       setNeedsPhoneSetup(false);
       return;
     }
-    // For anonymous users (PIN login), preserve the saved phone from localStorage
-    // so reloads don't kick the user back to the login screen.
-    if (user.isAnonymous) {
-      const saved = await getItem(PHONE_KEY);
-      if (saved) {
-        await setItem(VERIFIED_PHONE_KEY, saved);
-        setLastPhone(saved);
-        setPhone(saved);
-        setNeedsPhoneSetup(false);
-        return;
-      }
-    }
     let verified: string | null = null;
     try {
-      // A token refresh that never answers must not hold the app on its start page
-      const claim = (await Promise.race([user.getIdTokenResult(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('token timeout')), 6000))])).claims.phone;
-      verified = typeof claim === 'string' ? claim : null;
+      // Read the `phones` claim and pick a real number over a 910… email stand-in.
+      const res = await Promise.race([
+        user.getIdTokenResult(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('token timeout')), 6000)),
+      ]);
+      const phones = Array.isArray(res.claims.phones) ? (res.claims.phones as string[]) : [];
+      const clean = phones.map((p) => String(p).replace(/\D/g, '')).filter(Boolean);
+      verified =
+        clean.find((p) => p.length >= 11 && !/^910\d{9}$/.test(p)) ||
+        clean.find((p) => /^910\d{9}$/.test(p)) ||
+        clean[0] ||
+        null;
+      // loginEmail is read here (claims.loginEmail) so the account's linked email is known
+      // after a custom-token sign-in; individual screens read it from their own token result.
     } catch {
       // Offline with an expired token: the number saved at sign-in still identifies this user's data.
       verified = await getItem(VERIFIED_PHONE_KEY);

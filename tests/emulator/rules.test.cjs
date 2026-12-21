@@ -120,4 +120,7 @@ test('server-only collections are closed to the app', async () => {
   await assertFails(getDoc(doc(db, 'rate_limits/x')));
   await assertFails(getDoc(doc(db, `auth_codes/${ALICE}`)));
   await assertFails(setDoc(doc(db, 'gmail_links/x'), { token: 't' }));
+  await assertFails(getDoc(doc(db, `pin_logins/${ALICE}`)));
+  await assertFails(setDoc(doc(db, `pin_logins/${ALICE}`), { pinHash: 'x' }));
+  await assertFails(deleteDoc(doc(db, `pin_logins/${ALICE}`)));
 });

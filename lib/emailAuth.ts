@@ -21,7 +21,7 @@ const HOUR = 60 * 60 * 1000;
 export const normalizeEmail = (raw: string) => String(raw || '').trim().toLowerCase();
 export const isValidEmail = (e: string) => e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const emailKey = (email: string) => sha(`email:${email}`).slice(0, 32);
+export const emailKey = (email: string) => sha(`email:${email}`).slice(0, 32);
 const hashCode = (email: string, code: string) => createHash('sha256').update(`${email}:${code}`).digest();
 
 export type EmailStart = { status: 'sent' } | { status: 'error'; message: string; http: number };

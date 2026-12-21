@@ -212,7 +212,7 @@ export default function SettingsScreen() {
 
       <Group c={c} title="Sign-in">
         <Row c={c} tint="blue" icon={<Mail color={tintColors('blue', c.isDark).fg} size={17} />} label="Linked sign-ins"
-          subtitle="Sign in with WhatsApp or email, same account" onPress={() => router.push('/settings/link' as any)} last />
+          subtitle="Phone, email, and login PIN" onPress={() => router.push('/settings/link' as any)} last />
       </Group>
 
       <Group c={c} title="Preferences">
@@ -249,7 +249,7 @@ export default function SettingsScreen() {
 
       <Group c={c} title="Privacy">
         <Row c={c} tint="gray" icon={<Shield color={tintColors('gray', c.isDark).fg} size={17} />} label="App Lock" value={securityActive ? 'On' : 'Off'}
-          onPress={() => router.push('/settings/security')} />
+          subtitle="Device passcode/biometrics — separate from your Account Login PIN" onPress={() => router.push('/settings/security')} />
         <Row c={c} tint="gray" icon={<FileUp color={tintColors('gray', c.isDark).fg} size={17} />} label="Your data" subtitle="Download a copy, or delete your account"
           onPress={() => router.push('/settings/data' as any)} last />
       </Group>
