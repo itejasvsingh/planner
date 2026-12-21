@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { Text, TextInput } from '@/components/ui/text';
-import { Pressable } from '@/components/ui/pressable';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { signInWithCustomToken } from 'firebase/auth';
+import { Text, TextInput } from '@/components/ui/text';
+import { Pressable } from '@/components/ui/pressable';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
 import { finishGoogleRedirect, signInWithGoogle } from '@/lib/google-auth';
@@ -24,18 +24,23 @@ const masked = (p: string) => {
 export default function LoginScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ google?: string; mode?: string }>();
+  const params = useLocalSearchParams<{ google?: string; mode?: string; tab?: string }>();
   const { phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, sendEmailCode, verifyEmailCode, logout } =
     usePhone();
 
   const linking = Boolean(firebaseUser && needsPhoneSetup);
+  const initialTab = (): 'login' | 'signup' => {
+    if (linking || isPendingPinResetSync()) return 'login';
+    return params.tab === 'signup' ? 'signup' : 'login';
+  };
   const initialMode = (): 'pin' | 'whatsapp' | 'email' => {
     if (linking) return 'whatsapp';
     const requested = params.mode || getPendingPinResetModeSync();
     if (requested === 'email' || requested === 'whatsapp') return requested;
-    return 'pin';
+    return params.tab === 'signup' ? 'whatsapp' : 'pin';
   };
 
+  const [authTab, setAuthTab] = useState<'login' | 'signup'>(initialTab);
   const [mode, setMode] = useState<'pin' | 'whatsapp' | 'email'>(initialMode);
   const [step, setStep] = useState<'enter' | 'code'>('enter');
   const [identifier, setIdentifier] = useState('');
@@ -56,8 +61,9 @@ export default function LoginScreen() {
   }, [phone, needsPhoneSetup, router]);
 
   useEffect(() => {
-    if (linking && mode !== 'whatsapp') {
-      setMode('whatsapp');
+    if (linking) {
+      setAuthTab('login');
+      if (mode !== 'whatsapp') setMode('whatsapp');
       setStep('enter');
       setError(null);
     }
@@ -71,7 +77,6 @@ export default function LoginScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastPhone]);
 
-  // Align's WhatsApp number, for the "Get code on WhatsApp" button.
   useEffect(() => {
     if (step !== 'code' || mode !== 'whatsapp' || botNumber) return;
     fetch(`${API_BASE}/api/auth/bot`)
@@ -86,12 +91,36 @@ export default function LoginScreen() {
     return () => clearTimeout(t);
   }, [wait]);
 
+  useEffect(() => {
+    if (!params.google || Platform.OS !== 'web') return;
+    setBusy(true);
+    void finishGoogleRedirect(String(params.google)).then((msg) => {
+      if (msg) setError(msg);
+      setBusy(false);
+      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/login');
+    });
+  }, [params.google]);
+
+  function switchTab(next: 'login' | 'signup') {
+    if (next === authTab) return;
+    void setPendingPinReset(false);
+    setAuthTab(next);
+    setStep('enter');
+    setError(null);
+    if (next === 'signup') {
+      setMode((m) => (m === 'email' ? 'email' : 'whatsapp'));
+    } else {
+      setMode('pin');
+    }
+  }
+
   function openForgotPin() {
     const raw = identifier.trim();
     const target: 'email' | 'whatsapp' = raw.includes('@') ? 'email' : 'whatsapp';
     if (target === 'email') setEmailInput(raw);
     else if (raw) setPhoneInput(raw);
     void setPendingPinReset(true, target);
+    setAuthTab('login');
     setMode(target);
     setStep('enter');
     setError(null);
@@ -112,9 +141,11 @@ export default function LoginScreen() {
       }
       setBusy(true);
       setError(null);
+      if (authTab === 'signup') await setPendingPinReset(true, 'email');
       const res = await sendEmailCode(emailInput.trim());
       setBusy(false);
       if (!res.ok) {
+        if (authTab === 'signup') await setPendingPinReset(false);
         setError(res.message);
         return;
       }
@@ -123,15 +154,18 @@ export default function LoginScreen() {
       setWait(RESEND_SECONDS);
       return;
     }
+
     if (!phoneInput.trim()) {
       setError('Enter your WhatsApp number.');
       return;
     }
     setBusy(true);
     setError(null);
+    if (authTab === 'signup') await setPendingPinReset(true, 'whatsapp');
     const res = await sendCode(phoneInput.trim());
     setBusy(false);
     if (!res.ok) {
+      if (authTab === 'signup') await setPendingPinReset(false);
       setError(res.message);
       return;
     }
@@ -148,7 +182,10 @@ export default function LoginScreen() {
     }
     setBusy(true);
     setError(null);
-    const res = mode === 'email' ? await verifyEmailCode(emailInput.trim(), value) : await verifyCode(phoneInput.trim(), value);
+    const res =
+      mode === 'email'
+        ? await verifyEmailCode(emailInput.trim(), value)
+        : await verifyCode(phoneInput.trim(), value);
     setBusy(false);
     if (!res.ok) {
       setError(res.message);
@@ -213,18 +250,9 @@ export default function LoginScreen() {
     }
   }
 
-  useEffect(() => {
-    if (!params.google || Platform.OS !== 'web') return;
-    setBusy(true);
-    void finishGoogleRedirect(String(params.google)).then((msg) => {
-      if (msg) setError(msg);
-      setBusy(false);
-      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/login');
-    });
-  }, [params.google]);
-
-
   const pendingReset = isPendingPinResetSync();
+  const isResetFlow = pendingReset && authTab === 'login';
+  const showTabs = !linking && !isResetFlow && step === 'enter';
   const insets = useSafeAreaInsets();
   const topPadding = Platform.OS === 'web' ? insets.top + 8 : Math.max(insets.top, 52);
   const inputStyle = [
@@ -232,33 +260,65 @@ export default function LoginScreen() {
     { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border },
   ];
 
-  const title = linking ? 'One last step' : pendingReset ? 'Reset your PIN' : 'Welcome to Align';
+  const title = linking
+    ? 'One last step'
+    : isResetFlow
+      ? 'Reset your PIN'
+      : authTab === 'signup'
+        ? 'Create account'
+        : 'Welcome back';
+
   const subtitle = linking
     ? 'Verify your WhatsApp number to continue.'
     : step === 'code'
       ? mode === 'email'
         ? `Enter the code emailed to ${emailInput.trim()}.`
         : `Enter the code sent on WhatsApp to ${masked(phoneInput)}.`
-      : pendingReset
+      : isResetFlow
         ? 'Verify with your WhatsApp number or linked email to set a new PIN.'
-        : mode === 'pin'
-          ? 'Sign in with your phone number or email and PIN.'
-          : mode === 'email'
-            ? 'We’ll email you a 6-digit sign-in code.'
-            : 'We’ll send a 6-digit code on WhatsApp.';
-
+        : authTab === 'signup'
+          ? 'Verify your WhatsApp number or email, then set a PIN for quick sign-in.'
+          : mode === 'pin'
+            ? 'Sign in with your phone number or email and PIN.'
+            : mode === 'email'
+              ? 'We’ll email you a 6-digit sign-in code.'
+              : 'We’ll send a 6-digit code on WhatsApp.';
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.background, paddingTop: topPadding }]}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        
         <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
+          {showTabs ? (
+            <View style={[styles.tabBar, { backgroundColor: theme.backgroundMuted, borderColor: theme.border }]}>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: authTab === 'login' }}
+                onPress={() => switchTab('login')}
+                style={[styles.tabBtn, authTab === 'login' && { backgroundColor: theme.backgroundElement }]}
+              >
+                <Text style={[styles.tabText, { color: authTab === 'login' ? theme.text : theme.textSecondary }]}>
+                  Sign in
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: authTab === 'signup' }}
+                onPress={() => switchTab('signup')}
+                style={[styles.tabBtn, authTab === 'signup' && { backgroundColor: theme.backgroundElement }]}
+              >
+                <Text style={[styles.tabText, { color: authTab === 'signup' ? theme.text : theme.textSecondary }]}>
+                  Create account
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <View style={styles.header}>
             <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
             <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text>
           </View>
 
-        {step === 'code' ? (
+          {step === 'code' ? (
             <View style={styles.formContainer}>
               <Text style={[styles.inputLabel, { color: theme.text }]}>Verification code</Text>
               <TextInput
@@ -282,7 +342,8 @@ export default function LoginScreen() {
               {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
               <PrimaryButton theme={theme} label="Verify" busy={busy} onPress={() => void submitCode()} />
               {mode === 'whatsapp' && !viaTemplate && botNumber ? (
-                <Pressable onPress={() => void Linking.openURL(`https://wa.me/${botNumber}?text=hi`)}
+                <Pressable
+                  onPress={() => void Linking.openURL(`https://wa.me/${botNumber}?text=hi`)}
                   style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
                 >
                   <Text style={[styles.buttonText, { color: theme.text }]}>Open Align on WhatsApp</Text>
@@ -296,13 +357,119 @@ export default function LoginScreen() {
                     <Text style={[styles.switchAccountText, { color: theme.blue }]}>Resend code</Text>
                   </Pressable>
                 )}
-                <Pressable onPress={() => { setStep('enter'); setError(null); }} style={styles.switchAccountBtn}>
+                <Pressable
+                  onPress={() => {
+                    setStep('enter');
+                    setError(null);
+                  }}
+                  style={styles.switchAccountBtn}
+                >
                   <Text style={[styles.switchAccountText, { color: theme.blue }]}>Back</Text>
                 </Pressable>
               </View>
             </View>
+          ) : authTab === 'signup' ? (
+            <View style={styles.formContainer}>
+              <View style={styles.altRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: mode !== 'email' }}
+                  onPress={() => switchMode('whatsapp')}
+                  style={[
+                    styles.altBtn,
+                    {
+                      borderColor: mode !== 'email' ? theme.accentFill : theme.border,
+                      backgroundColor: mode !== 'email' ? theme.accentSoft : theme.backgroundElement,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.altBtnText, { color: mode !== 'email' ? theme.accent : theme.text }]}>
+                    WhatsApp
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: mode === 'email' }}
+                  onPress={() => switchMode('email')}
+                  style={[
+                    styles.altBtn,
+                    {
+                      borderColor: mode === 'email' ? theme.accentFill : theme.border,
+                      backgroundColor: mode === 'email' ? theme.accentSoft : theme.backgroundElement,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.altBtnText, { color: mode === 'email' ? theme.accent : theme.text }]}>
+                    Email
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={{ height: 14 }} />
+
+              {mode === 'email' ? (
+                <>
+                  <Text style={[styles.inputLabel, { color: theme.text }]}>Email</Text>
+                  <TextInput
+                    accessibilityLabel="Email address"
+                    value={emailInput}
+                    onChangeText={(t) => {
+                      setEmailInput(t);
+                      if (error) setError(null);
+                    }}
+                    placeholder="you@example.com"
+                    placeholderTextColor={theme.textSecondary}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    onSubmitEditing={() => void requestCode()}
+                    style={inputStyle}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.inputLabel, { color: theme.text }]}>WhatsApp Number</Text>
+                  <TextInput
+                    accessibilityLabel="WhatsApp number"
+                    value={phoneInput}
+                    onChangeText={(t) => {
+                      setPhoneInput(t);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. 9876543210"
+                    placeholderTextColor={theme.textSecondary}
+                    keyboardType="phone-pad"
+                    autoComplete="tel"
+                    onSubmitEditing={() => void requestCode()}
+                    style={inputStyle}
+                  />
+                </>
+              )}
+
+              {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+              <PrimaryButton theme={theme} label="Send verification code" busy={busy} onPress={() => void requestCode()} />
+
+              <View style={styles.dividerRow}>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+                <Text style={[styles.dividerText, { color: theme.textSecondary }]}>OR</Text>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              </View>
+
+              <Pressable
+                onPress={() => void handleGoogleSignIn()}
+                disabled={busy}
+                style={[styles.waButton, { marginTop: 0, borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
+              >
+                <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
+              </Pressable>
+
+              <Text style={[styles.hint, { color: theme.textSecondary }]}>
+                You can link both your phone number and email anytime in Settings → Linked sign-ins.
+              </Text>
+            </View>
           ) : mode === 'pin' ? (
-          <View style={styles.formContainer}>
+            <View style={styles.formContainer}>
               <Text style={[styles.inputLabel, { color: theme.text }]}>Phone number or Email</Text>
               <TextInput
                 accessibilityLabel="Phone number or email"
@@ -339,124 +506,142 @@ export default function LoginScreen() {
               />
 
               {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-              <PrimaryButton theme={theme} label="Login with PIN" busy={busy} onPress={() => void submitPin()} />
+              <PrimaryButton theme={theme} label="Sign in with PIN" busy={busy} onPress={() => void submitPin()} />
 
               <View style={styles.codeLinks}>
-                <Pressable onPress={() => void openForgotPin()} style={styles.switchAccountBtn}>
+                <Pressable onPress={() => openForgotPin()} style={styles.switchAccountBtn}>
                   <Text style={[styles.switchAccountText, { color: theme.blue }]}>Forgot PIN?</Text>
                 </Pressable>
               </View>
 
               <View style={styles.dividerRow}>
                 <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
-                <Text style={[styles.dividerText, { color: theme.textSecondary }]}>OR CONTINUE WITH CODE</Text>
+                <Text style={[styles.dividerText, { color: theme.textSecondary }]}>OR SIGN IN WITH CODE</Text>
                 <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
               </View>
 
               <View style={styles.altRow}>
-                <Pressable onPress={() => void switchMode('whatsapp')}
+                <Pressable
+                  onPress={() => switchMode('whatsapp')}
                   style={[styles.altBtn, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
                 >
                   <Text style={[styles.altBtnText, { color: theme.text }]}>WhatsApp</Text>
                 </Pressable>
-                <Pressable onPress={() => void switchMode('email')}
+                <Pressable
+                  onPress={() => switchMode('email')}
                   style={[styles.altBtn, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
                 >
                   <Text style={[styles.altBtnText, { color: theme.text }]}>Email</Text>
                 </Pressable>
               </View>
 
-              <Pressable onPress={() => void handleGoogleSignIn()}
+              <Pressable
+                onPress={() => void handleGoogleSignIn()}
                 disabled={busy}
                 style={[styles.waButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
               >
                 <Text style={[styles.buttonText, { color: theme.text }]}>Continue with Google</Text>
               </Pressable>
             </View>
-        ) : (
-          <View style={styles.formContainer}>
-            {linking && firebaseUser?.email ? (
-              <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>
-                Signed in as {firebaseUser.email}
-              </Text>
-            ) : null}
+          ) : (
+            <View style={styles.formContainer}>
+              {linking && firebaseUser?.email ? (
+                <Text style={[styles.accountBadge, { color: theme.textSecondary }]}>
+                  Signed in as {firebaseUser.email}
+                </Text>
+              ) : null}
 
-            {mode === 'email' ? (
-              <>
-                <Text style={[styles.inputLabel, { color: theme.text }]}>Email</Text>
-                <TextInput
-                  accessibilityLabel="Email address"
-                  value={emailInput}
-                  onChangeText={(t) => {
-                    setEmailInput(t);
-                    if (error) setError(null);
-                  }}
-                  placeholder="you@example.com"
-                  placeholderTextColor={theme.textSecondary}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="email"
-                  autoFocus
-                  onSubmitEditing={() => void requestCode()}
-                  style={inputStyle}
-                />
-              </>
-            ) : (
-              <>
-                <Text style={[styles.inputLabel, { color: theme.text }]}>WhatsApp Number</Text>
-                <TextInput
-                  accessibilityLabel="WhatsApp number"
-                  value={phoneInput}
-                  onChangeText={(t) => {
-                    setPhoneInput(t);
-                    if (error) setError(null);
-                  }}
-                  placeholder="e.g. 9876543210"
-                  placeholderTextColor={theme.textSecondary}
-                  keyboardType="phone-pad"
-                  autoComplete="tel"
-                  autoFocus
-                  onSubmitEditing={() => void requestCode()}
-                  style={inputStyle}
-                />
-              </>
-            )}
+              {mode === 'email' ? (
+                <>
+                  <Text style={[styles.inputLabel, { color: theme.text }]}>Email</Text>
+                  <TextInput
+                    accessibilityLabel="Email address"
+                    value={emailInput}
+                    onChangeText={(t) => {
+                      setEmailInput(t);
+                      if (error) setError(null);
+                    }}
+                    placeholder="you@example.com"
+                    placeholderTextColor={theme.textSecondary}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    autoFocus
+                    onSubmitEditing={() => void requestCode()}
+                    style={inputStyle}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.inputLabel, { color: theme.text }]}>WhatsApp Number</Text>
+                  <TextInput
+                    accessibilityLabel="WhatsApp number"
+                    value={phoneInput}
+                    onChangeText={(t) => {
+                      setPhoneInput(t);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. 9876543210"
+                    placeholderTextColor={theme.textSecondary}
+                    keyboardType="phone-pad"
+                    autoComplete="tel"
+                    autoFocus
+                    onSubmitEditing={() => void requestCode()}
+                    style={inputStyle}
+                  />
+                </>
+              )}
 
-            {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-            <PrimaryButton theme={theme} label="Send code" busy={busy} onPress={() => void requestCode()} />
+              {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
+              <PrimaryButton theme={theme} label="Send code" busy={busy} onPress={() => void requestCode()} />
 
-            {linking ? (
-              <View style={styles.codeLinks}>
-                <Pressable onPress={() => void logout()} style={styles.switchAccountBtn}>
-                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use a different account</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <View style={styles.codeLinks}>
-                <Pressable onPress={() => void switchMode(mode === 'email' ? 'whatsapp' : 'email')}
-                  style={styles.switchAccountBtn}
-                >
-                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>
-                    {mode === 'email' ? 'Use WhatsApp instead' : 'Use Email instead'}
-                  </Text>
-                </Pressable>
-                <Pressable onPress={() => void switchMode('pin')} style={styles.switchAccountBtn}>
-                  <Text style={[styles.switchAccountText, { color: theme.blue }]}>Login with PIN</Text>
-                </Pressable>
-              </View>
-            )}
-          </View>
-        )}
-      </ScrollView>
-    </KeyboardAvoidingView>
-  </View>
+              {linking ? (
+                <View style={styles.codeLinks}>
+                  <Pressable onPress={() => void logout()} style={styles.switchAccountBtn}>
+                    <Text style={[styles.switchAccountText, { color: theme.blue }]}>Use a different account</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.codeLinks}>
+                  <Pressable
+                    onPress={() => switchMode(mode === 'email' ? 'whatsapp' : 'email')}
+                    style={styles.switchAccountBtn}
+                  >
+                    <Text style={[styles.switchAccountText, { color: theme.blue }]}>
+                      {mode === 'email' ? 'Use WhatsApp instead' : 'Use Email instead'}
+                    </Text>
+                  </Pressable>
+                  <Pressable onPress={() => switchMode('pin')} style={styles.switchAccountBtn}>
+                    <Text style={[styles.switchAccountText, { color: theme.blue }]}>Sign in with PIN</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
-function PrimaryButton({ theme, label, busy, onPress }: { theme: ReturnType<typeof useTheme>; label: string; busy: boolean; onPress: () => void }) {
+function PrimaryButton({
+  theme,
+  label,
+  busy,
+  onPress,
+}: {
+  theme: ReturnType<typeof useTheme>;
+  label: string;
+  busy: boolean;
+  onPress: () => void;
+}) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={busy}
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      disabled={busy}
+      onPress={onPress}
       style={({ pressed }) => [styles.button, { backgroundColor: theme.accentFill, opacity: pressed || busy ? 0.8 : 1 }]}
     >
       {busy ? <ActivityIndicator color={theme.onAccent} /> : <Text style={[styles.buttonText, { color: theme.onAccent }]}>{label}</Text>}
@@ -467,7 +652,24 @@ function PrimaryButton({ theme, label, busy, onPress }: { theme: ReturnType<type
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   center: { flexGrow: 1, paddingHorizontal: 24, justifyContent: 'center', paddingTop: 24, paddingBottom: 40 },
-  header: { alignItems: 'flex-start', width: '100%', maxWidth: 340, alignSelf: 'center', marginBottom: 32 },
+  tabBar: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 340,
+    alignSelf: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 4,
+    marginBottom: 24,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  tabText: { fontSize: 14, fontWeight: '700' },
+  header: { alignItems: 'flex-start', width: '100%', maxWidth: 340, alignSelf: 'center', marginBottom: 28 },
   formContainer: { width: '100%', maxWidth: 340, alignSelf: 'center' },
   inputLabel: { fontSize: 14, fontWeight: '600', marginBottom: 8, marginLeft: 4 },
   title: { fontSize: 32, fontWeight: '800', letterSpacing: -0.5, marginBottom: 8 },
@@ -488,4 +690,5 @@ const styles = StyleSheet.create({
   codeInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
   codeLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 18, marginTop: 4, justifyContent: 'center' },
   waButton: { width: '100%', maxWidth: 340, padding: 14, borderRadius: 12, borderWidth: 1, alignItems: 'center', marginTop: 12 },
+  hint: { fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 16 },
 });

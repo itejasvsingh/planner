@@ -2,7 +2,7 @@
   "expo": {
     "name": "Align",
     "slug": "align-native",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "align",
@@ -32,7 +32,8 @@
         "android.permission.READ_SMS"
       ],
       "package": "com.tejasvsingh.align",
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "versionCode": 2
     },
     "web": {
       "output": "static",

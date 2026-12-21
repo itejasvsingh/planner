@@ -16,7 +16,6 @@ const SLIDES = [
   { Icon: ShieldCheck, title: 'Yours,\nalone', body: 'No ads, nothing sold. Download or delete everything, any time.' },
 ] as const;
 
-/** First launch: swipe through the slides; the last one has Get Started. */
 export default function WelcomeScreen() {
   const router = useRouter();
   const c = useTheme();
@@ -27,9 +26,9 @@ export default function WelcomeScreen() {
   const last = index === SLIDES.length - 1;
 
   const onEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width));
-  const start = async () => {
+  const start = async (tab: 'signup' | 'login') => {
     await AsyncStorage.setItem('hasSeenOnboarding', 'true');
-    router.replace('/login');
+    router.replace(`/login?tab=${tab}` as any);
   };
 
   return (
@@ -40,7 +39,10 @@ export default function WelcomeScreen() {
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: false, listener: (e: any) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width)) })}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+          { useNativeDriver: false, listener: (e: any) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width)) },
+        )}
         onMomentumScrollEnd={onEnd}
         style={{ flex: 1 }}
       >
@@ -69,11 +71,21 @@ export default function WelcomeScreen() {
           })}
         </View>
         {last ? (
-          <Pressable accessibilityRole="button" onPress={() => void start()} style={[styles.button, { backgroundColor: c.accentFill }]}>
-            <Text style={{ color: c.onAccent, fontSize: 18, fontWeight: '700' }}>Get Started</Text>
-          </Pressable>
+          <View style={{ width: '100%', alignItems: 'center', gap: 12 }}>
+            <Pressable accessibilityRole="button" onPress={() => void start('signup')} style={[styles.button, { backgroundColor: c.accentFill }]}>
+              <Text style={{ color: c.onAccent, fontSize: 18, fontWeight: '700' }}>Create account</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => void start('login')} style={{ paddingVertical: 6 }}>
+              <Text style={{ color: c.accent, fontSize: 15, fontWeight: '600' }}>Already have an account? Sign in</Text>
+            </Pressable>
+          </View>
         ) : (
-          <Pressable accessibilityRole="button" accessibilityLabel="Next page" onPress={() => pager.current?.scrollTo({ x: (index + 1) * width, animated: true })} style={{ height: 56, justifyContent: 'center' }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Next page"
+            onPress={() => pager.current?.scrollTo({ x: (index + 1) * width, animated: true })}
+            style={{ height: 56, justifyContent: 'center' }}
+          >
             <Text style={{ color: c.textTertiary, fontSize: 14 }}>Swipe to continue</Text>
           </Pressable>
         )}
