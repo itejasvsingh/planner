@@ -4,7 +4,8 @@
  */
 
 export function normalizePhone(phone: string | null | undefined): string {
-  const digits = String(phone || '').replace(/\D/g, '');
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
   return digits.length === 10 ? `91${digits}` : digits;
 }
 
@@ -13,13 +14,10 @@ export function isValidPhone(phone: string): boolean {
 }
 
 export function getPhoneVariants(phone: string | null | undefined): string[] {
-  const digits = String(phone || '').replace(/\D/g, '');
+  const digits = normalizePhone(phone);
   if (!digits) return [];
   const variants = new Set<string>([digits]);
-  if (digits.length === 10) {
-    variants.add(`91${digits}`);
-    variants.add(`+91${digits}`);
-  } else if (digits.length === 12 && digits.startsWith('91')) {
+  if (digits.length === 12 && digits.startsWith('91')) {
     variants.add(digits.slice(2));
     variants.add(`+${digits}`);
   }

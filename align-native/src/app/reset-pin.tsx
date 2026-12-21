@@ -121,7 +121,7 @@ export default function ResetPinScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.background, paddingTop: topPadding }]}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.center}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
           <View style={styles.wrap}>
             <Text style={[styles.title, { color: theme.text }]}>
@@ -157,6 +157,7 @@ export default function ResetPinScreen() {
                 <Text style={[styles.label, { color: theme.text }]}>New PIN</Text>
                 <TextInput
                   accessibilityLabel="New login PIN"
+                  value={pin}
                   onChangeText={(t) => {
                     setPin(t.replace(/\D/g, '').slice(0, 8));
                     if (error) setError(null);
@@ -174,6 +175,7 @@ export default function ResetPinScreen() {
                 <Text style={[styles.label, { color: theme.text }]}>Confirm PIN</Text>
                 <TextInput
                   accessibilityLabel="Confirm login PIN"
+                  value={confirmPin}
                   onChangeText={(t) => {
                     setConfirmPin(t.replace(/\D/g, '').slice(0, 8));
                     if (error) setError(null);

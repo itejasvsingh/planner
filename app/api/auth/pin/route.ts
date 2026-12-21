@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, db } from '../../../../lib/firebase';
-import { normalizePhone } from '../../../../lib/phone';
+import { getPhoneVariants, normalizePhone } from '../../../../lib/phone';
 import { consumeRateLimit } from '../../../../lib/rateLimit';
 import { emailKey } from '../../../../lib/emailAuth';
 
@@ -79,6 +79,20 @@ export async function POST(req: Request) {
     linkedEmail = email;
   } else {
     canonicalPhone = normalizePhone(identifier);
+    // If the canonical 12-digit pin_logins doc doesn't exist, check for a legacy 10-digit doc
+    // and migrate it to the canonical form.
+    const pinSnapCheck = await db.collection('pin_logins').doc(canonicalPhone).get();
+    if (!pinSnapCheck.exists) {
+      const tenDigit = canonicalPhone.slice(2); // strip the leading '91'
+      const legacySnap = await db.collection('pin_logins').doc(tenDigit).get();
+      if (legacySnap.exists && String(legacySnap.data()?.pinHash || '')) {
+        await db.collection('pin_logins').doc(canonicalPhone).set(
+          { pinHash: String(legacySnap.data()?.pinHash), updatedAt: Date.now() },
+          { merge: true },
+        );
+        await legacySnap.ref.delete();
+      }
+    }
     const epSnap = await db.collection('email_phones').doc(canonicalPhone).get();
     if (epSnap.exists) {
       const ids = await db.collection('email_identities').where('phone', '==', canonicalPhone).limit(1).get();
@@ -95,15 +109,14 @@ export async function POST(req: Request) {
   const pinSnap = await db.collection('pin_logins').doc(canonicalPhone).get();
   const stored = pinSnap.exists ? String(pinSnap.data()?.pinHash || '') : '';
   if (!stored || !verifyPinHash(pin, stored)) {
+    console.error('DEBUG pin auth fail:', { canonicalPhone, pin, stored: stored?.slice(0, 20), identifier });
     return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
   }
 
-  const phones = [canonicalPhone, ...(canonicalPhone.length === 12 && canonicalPhone.startsWith('91')
-    ? [canonicalPhone.slice(2), `+${canonicalPhone}`]
-    : canonicalPhone.length === 10
-      ? [`91${canonicalPhone}`, `+91${canonicalPhone}`]
-      : [])];
-  const claims: Record<string, unknown> = { phone: canonicalPhone, phones };
+  const claims: Record<string, unknown> = {
+    phone: canonicalPhone,
+    phones: getPhoneVariants(canonicalPhone),
+  };
   if (linkedEmail) claims.loginEmail = linkedEmail;
 
   const token = await adminAuth().createCustomToken(`wa_${canonicalPhone}`, claims);
@@ -147,9 +160,15 @@ export async function PUT(req: Request) {
   }
 
   const phones = Array.isArray(decoded.phones) ? (decoded.phones as string[]) : [];
-  const canonicalPhone = canonicalPhoneFromClaims(phones);
+  const canonicalPhone = normalizePhone(canonicalPhoneFromClaims(phones) || '');
   if (!canonicalPhone) {
     return NextResponse.json({ error: 'No phone on this account. Verify with a code first.', code: 'NO_PHONE' }, { status: 400 });
+  }
+
+  // Clean up any stale 10-digit pin_logins doc that may exist under the non-canonical spelling.
+  const tenDigit = canonicalPhone.slice(2);
+  if (tenDigit !== canonicalPhone) {
+    await db.collection('pin_logins').doc(tenDigit).delete().catch(() => {});
   }
 
   const pinHash = hashPin(pin);

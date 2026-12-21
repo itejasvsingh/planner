@@ -169,3 +169,108 @@ test('mergeAccounts migrates pin_logins from stand-in to real number', async () 
   // Cleanup
   await db.collection('pin_logins').doc(real).delete().catch(() => {});
 });
+
+test('POST /api/auth/pin: same account via 10-digit, 0+10-digit, 91+10-digit, +91+10-digit', async () => {
+  // Clear rate limits so IP cap doesn't block repeated spellings
+  await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
+  const pin = '7777';
+  await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash(pin), updatedAt: Date.now() });
+
+  const spellings = [ME.slice(2), `0${ME.slice(2)}`, ME, `+${ME}`];
+  for (const spelling of spellings) {
+    const res = await POST(req('POST', { identifier: spelling, pin }));
+    assert.equal(res.status, 200, `spelling ${spelling} should succeed`);
+    const data = await res.json();
+    assert.equal(data.phone, ME, `spelling ${spelling} should return canonical phone ${ME}`);
+    const cred = await signInWithCustomToken(auth, data.customToken);
+    const claims = (await cred.user.getIdTokenResult()).claims;
+    assert.equal(claims.phone, ME);
+    assert.ok(Array.isArray(claims.phones) && claims.phones.includes(ME), 'phones claim includes canonical');
+    assert.ok(claims.phones.includes(ME.slice(2)), 'phones claim includes 10-digit');
+    assert.ok(claims.phones.includes(`+${ME}`), 'phones claim includes +91 form');
+    await signOut(auth);
+  }
+  await db.collection('pin_logins').doc(ME).delete().catch(() => {});
+});
+
+test('POST /api/auth/pin: email linked to phone signs in with same PIN', async () => {
+  await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
+  const email = 'canonlink@example.com';
+  const emailKey = crypto.createHash('sha256').update(`email:${email}`).digest('hex').slice(0, 32);
+
+  await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash('7777'), updatedAt: Date.now() });
+  await db.collection('email_identities').doc(emailKey).set({ email, phone: ME, createdAt: Date.now() });
+  await db.collection('email_phones').doc(ME).set({ at: Date.now() });
+
+  const res = await POST(req('POST', { identifier: email, pin: '7777' }));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.ok(data.customToken);
+  assert.equal(data.phone, ME);
+
+  const cred = await signInWithCustomToken(auth, data.customToken);
+  const claims = (await cred.user.getIdTokenResult()).claims;
+  assert.equal(claims.loginEmail, email);
+  assert.equal(claims.phone, ME);
+  assert.ok(Array.isArray(claims.phones) && claims.phones.includes(ME));
+  await signOut(auth);
+
+  await db.collection('pin_logins').doc(ME).delete().catch(() => {});
+});
+
+test('POST /api/auth/pin: legacy 10-digit pin_logins doc is migrated to canonical 12-digit', async () => {
+  await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
+  const tenDigit = ME.slice(2);
+  const pin = '5555';
+  await db.collection('pin_logins').doc(tenDigit).set({ pinHash: scryptHash(pin), updatedAt: Date.now() });
+
+  const res = await POST(req('POST', { identifier: ME, pin }));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.ok(data.customToken);
+
+  assert.equal((await db.collection('pin_logins').doc(tenDigit).get()).exists, false);
+  const canonSnap = await db.collection('pin_logins').doc(ME).get();
+  assert.ok(canonSnap.exists);
+  assert.ok(canonSnap.data().pinHash.startsWith('scrypt$'));
+
+  await db.collection('pin_logins').doc(ME).delete().catch(() => {});
+});
+
+test('email-only 910 account linking a real phone merges pin_logins under canonical', async () => {
+  await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
+  const standIn = '910111222333';
+  const real = '919876500104';
+  const email = 'mergepin@example.com';
+  const emailKey = crypto.createHash('sha256').update(`email:${email}`).digest('hex').slice(0, 32);
+
+  await db.collection('pin_logins').doc(standIn).set({ pinHash: scryptHash('1111'), updatedAt: Date.now() });
+  await db.collection('email_identities').doc(emailKey).set({ email, phone: standIn, createdAt: Date.now() });
+  await db.collection('email_phones').doc(standIn).set({ at: Date.now() });
+
+  const emailRes = await POST(req('POST', { identifier: email, pin: '1111' }));
+  assert.equal(emailRes.status, 200);
+  const emailData = await emailRes.json();
+  const cred = await signInWithCustomToken(auth, emailData.customToken);
+  const idToken = await cred.user.getIdToken();
+
+  await db.collection('email_identities').doc(emailKey).set({ email, phone: real, createdAt: Date.now() }, { merge: true });
+  await mergeAccounts(standIn, real);
+
+  assert.equal((await db.collection('pin_logins').doc(standIn).get()).exists, false);
+  const realSnap = await db.collection('pin_logins').doc(real).get();
+  assert.ok(realSnap.exists);
+  const parts = realSnap.data().pinHash.split('$');
+  const derived = crypto.scryptSync('1111', parts[1], 64);
+  const expected = Buffer.from(parts[2], 'hex');
+  assert.ok(derived.length === expected.length && crypto.timingSafeEqual(derived, expected), 'PIN merged under canonical');
+
+  const pinRes = await POST(req('POST', { identifier: real.slice(2), pin: '1111' }));
+  assert.equal(pinRes.status, 200);
+  const pinData = await pinRes.json();
+  assert.equal(pinData.phone, real);
+
+  await signOut(auth);
+
+  await db.collection('pin_logins').doc(real).delete().catch(() => {});
+});
