@@ -37,8 +37,8 @@ export async function exportAccount(phone: string) {
     db.collection('email_identities').where('phone', '==', phone).get(),
   ]);
   const g = (gmail || {}) as Record<string, unknown>;
-  // Secrets stay out: the stored Gmail key and the statement passwords
-  for (const k of ['token', 'statementPasswords']) delete g[k];
+  // Secrets stay out: the stored Gmail key, statement passwords, and statement hints
+  for (const k of ['token', 'statementPasswords', 'statementHints']) delete g[k];
   return toPlain({
     exportedAt: new Date().toISOString(),
     account: { phone, emails: identities.docs.map((d) => d.data().email) },

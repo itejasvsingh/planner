@@ -6,6 +6,7 @@ import { bankQuery, billQuery, messageText, pdfAttachments, statementPdfQuery, t
 import { isLockedPdf, readStatement } from './statementFile';
 import { breakdownFromText, kindFromPdf } from './statementParse';
 import { importStatementRows, passwordVersion, statementKind, statementMonthsOf, statementSince, statementSlot, type StatementPassword, type StatementState } from './statementAuto';
+import { buildStatementPasswordCandidates, type StatementPasswordHints } from './statementPasswordCandidates';
 import { isCardPaymentReceived, parseBankEmail, parseCardBill } from './emailAlert';
 import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBills';
 import { investQuery, parseInvestment } from './investParse';
@@ -487,6 +488,33 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
           let opener: string | null = null;
           if (res.status === 'password' && pw) { res = await readStatement(buf, open(pw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'card' : 'account'); }
           if (res.status === 'password' && otherPw) { res = await readStatement(buf, open(otherPw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'account' : 'card'); }
+          // Fallback: try deterministic password candidates from email hints
+          if (res.status === 'password' && !opener) {
+            const emailCardKind = emailCard ? 'card' : 'account';
+            const targetSlot = statementSlot(bank.id, emailCardKind);
+            const hintLast4 = creditCardOf(text)?.last4 || accountLast4(text) || null;
+            const rawHints = (link.statementHints || {}) as Partial<Record<keyof StatementPasswordHints, string>>;
+            const hints: StatementPasswordHints = {
+              fullName: rawHints.fullName ? open(rawHints.fullName) : undefined,
+              dob: rawHints.dob ? open(rawHints.dob) : undefined,
+              pan: rawHints.pan ? open(rawHints.pan) : undefined,
+              last4: hintLast4,
+            };
+            const candidates = buildStatementPasswordCandidates({ subject, text, hints, maxCandidates: 20 });
+
+            for (const candidate of candidates) {
+              const attempt = await readStatement(buf, candidate);
+              if (attempt.status !== 'password') {
+                res = attempt;
+                opener = targetSlot;
+                const v = Date.now();
+                const sealedEntry = { sealed: seal(candidate), v, verified: true };
+                passwords[targetSlot] = sealedEntry;
+                patch[`statementPasswords.${targetSlot}`] = sealedEntry;
+                break;
+              }
+            }
+          }
           // The password that opened it is now known to work
           if (opener && !passwords[opener]?.verified) patch[`statementPasswords.${opener}.verified`] = true;
           const at = Number(msg.internalDate || Date.now());
