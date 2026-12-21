@@ -498,7 +498,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
               fullName: rawHints.fullName ? open(rawHints.fullName) : undefined,
               dob: rawHints.dob ? open(rawHints.dob) : undefined,
               pan: rawHints.pan ? open(rawHints.pan) : undefined,
-              last4: hintLast4,
+              last4: hintLast4 ?? undefined,
             };
             const candidates = buildStatementPasswordCandidates({ subject, text, hints, maxCandidates: 20 });
 
