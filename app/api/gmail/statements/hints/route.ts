@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requestUser } from '../../../../lib/requestUser';
-import { db, FieldValue } from '../../../../lib/firebase';
-import { seal } from '../../../../lib/secretBox';
+import { requestUser } from '@/lib/requestUser';
+import { db, FieldValue } from '@/lib/firebase';
+import { seal } from '@/lib/secretBox';
 
 type HintsPayload = {
   fullName?: string | null;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Text } from '@/components/ui/text';
+import { Text, TextInput } from '@/components/ui/text';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Mail, RefreshCw } from 'lucide-react-native';
 
@@ -302,5 +302,5 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10 },
   btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 16, borderRadius: Radius.md },
   links: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
-  input: { height: 48, borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, fontSize: 16 },
+  input: { height: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, fontSize: 16 },
 });

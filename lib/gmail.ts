@@ -518,14 +518,8 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
                 const sealedEntry = { sealed: seal(candidate), v, verified: true };
                 passwords[targetSlot] = sealedEntry;
                 patch[`statementPasswords.${targetSlot}`] = sealedEntry;
-                break;
-              } else {
-                // Statement unlocked!
                 generatorResult = 'unlocked';
                 generatorAt = Date.now();
-                // Save the verified password
-                if (opener && !passwords[opener]?.verified) patch[`statementPasswords.${opener}.verified`] = true;
-                generatorTriedCount--; // we found it, don't count the remaining candidates
                 break;
               }
             }
@@ -602,10 +596,10 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
       }
       patch.statementTried = tried;
       // Save generator tracking summary
-      const generatorSummary = { used: generatorUsed, triedCount: generatorTriedCount, result: generatorResult, at: generatorAt };
+      const generatorSummary = { used: generatorTriedCount > 0, triedCount: generatorTriedCount, result: generatorResult, ...(generatorAt ? { at: generatorAt } : {}) };
       patch.statementGeneratorLast = generatorSummary;
       for (const [b, st] of Object.entries(status)) patch[`statementStatus.${b}`] = st;
-    
+    }
 
     const notes: string[] = [];
     if (throttled) notes.push('Gmail asked Align to slow down; it continues in the next check.');
