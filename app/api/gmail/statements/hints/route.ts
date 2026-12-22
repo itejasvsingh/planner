@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requestUser } from '@/lib/requestUser';
-import { db, FieldValue } from '@/lib/firebase';
-import { seal } from '@/lib/secretBox';
+import { FieldPath } from 'firebase-admin/firestore';
+import { requestUser } from 'lib/requestUser';
+import { db, FieldValue } from 'lib/firebase';
+import { open, seal } from 'lib/secretBox';
 
+type HintKey = 'fullName' | 'dob' | 'pan';
 type HintsPayload = {
   fullName?: string | null;
   dob?: string | null;
@@ -13,34 +15,89 @@ type HintsPayload = {
 function normalizeField(val: unknown, maxLen: number): string | null {
   if (typeof val !== 'string') return null;
   const trimmed = val.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, maxLen);
+  return trimmed ? trimmed.slice(0, maxLen) : null;
 }
 
-export async function GET(req: NextRequest) {
-  const user = await requestUser(req);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+function safeOpen(sealed?: string): string | null {
+  if (!sealed) return null;
+  try {
+    return open(sealed);
+  } catch {
+    return null;
+  }
+}
 
-  const snap = await db.collection('gmail_links').doc(user.phone).get();
-  const hints = (snap.data()?.statementHints || {}) as Record<string, string>;
-  const generatorLast = snap.data()?.statementGeneratorLast;
+function maskHints(hints: Partial<Record<HintKey, string>>) {
+  const name = safeOpen(hints.fullName);
+  const dob = safeOpen(hints.dob);
+  const pan = safeOpen(hints.pan);
 
-  return NextResponse.json({
+  const preview: Partial<Record<HintKey, string>> = {};
+  if (name) {
+    preview.fullName = name.length <= 2 ? '***' : `${name.slice(0, 3)}***`;
+  }
+  if (dob) {
+    const digits = dob.replace(/\D/g, '');
+    preview.dob =
+      digits.length === 8 && /^(19|20)/.test(digits)
+        ? `${digits.slice(0, 4)}-**-**`
+        : digits.length >= 4
+          ? `**/**/${digits.slice(-4)}`
+          : '****';
+  }
+  if (pan) {
+    const u = pan.toUpperCase();
+    preview.pan = u.length >= 4 ? `${u.slice(0, 2)}***${u.slice(-2)}` : '***';
+  }
+  return preview;
+}
+
+function formatStatus(data: Record<string, any> | undefined) {
+  const hints = (data?.statementHints || {}) as Partial<Record<HintKey, string>>;
+  const generatorLast = data?.statementGeneratorLast;
+  return {
     hasHints: Boolean(hints.fullName || hints.dob || hints.pan),
     fields: {
       fullName: Boolean(hints.fullName),
       dob: Boolean(hints.dob),
       pan: Boolean(hints.pan),
     },
+    preview: maskHints(hints),
     lastGeneratorRun: generatorLast
       ? {
-          used: generatorLast.used,
-          triedCount: generatorLast.triedCount,
-          result: generatorLast.result,
-          at: generatorLast.at,
+          used: Boolean(generatorLast.used),
+          triedCount: Number(generatorLast.triedCount ?? 0),
+          result: generatorLast.result as 'unlocked' | 'missed' | 'not_needed',
+          ...(generatorLast.at ? { at: Number(generatorLast.at) } : {}),
         }
       : undefined,
-  });
+  };
+}
+
+async function cleanupDottedLegacyFields(ref: FirebaseFirestore.DocumentReference) {
+  await ref
+    .update(
+      new FieldPath('statementHints.fullName'),
+      FieldValue.delete(),
+      new FieldPath('statementHints.dob'),
+      FieldValue.delete(),
+      new FieldPath('statementHints.pan'),
+      FieldValue.delete()
+    )
+    .catch(() => {});
+}
+
+export async function GET(req: NextRequest) {
+  const user = await requestUser(req);
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    const snap = await db.collection('gmail_links').doc(user.phone).get();
+    return NextResponse.json(formatStatus(snap.data()));
+  } catch (e) {
+    console.warn('GET statement hints failed:', (e as Error).message);
+    return NextResponse.json({ error: 'Could not load statement hints.' }, { status: 500 });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -56,37 +113,43 @@ export async function POST(req: NextRequest) {
 
   const ref = db.collection('gmail_links').doc(user.phone);
 
-  if (body.clear) {
-    await ref.set({ statementHints: FieldValue.delete() }, { merge: true });
-    return NextResponse.json({
-      ok: true,
-      hasHints: false,
-      fields: { fullName: false, dob: false, pan: false },
-    });
+  try {
+    if (body.clear) {
+      await ref.set({ statementHints: FieldValue.delete() }, { merge: true });
+      await cleanupDottedLegacyFields(ref);
+      const snap = await ref.get();
+      return NextResponse.json({ ok: true, ...formatStatus(snap.data()) });
+    }
+
+    const fullName = normalizeField(body.fullName, 120);
+    const dob = normalizeField(body.dob, 32);
+    const pan = normalizeField(body.pan, 16)?.toUpperCase() || null;
+
+    if (!fullName && !dob && !pan) {
+      return NextResponse.json({ error: 'Enter at least one hint to save.' }, { status: 400 });
+    }
+
+    const snap = await ref.get();
+    const existing = (snap.data()?.statementHints || {}) as Partial<Record<HintKey, string>>;
+    const nextHints: Partial<Record<HintKey, string>> = { ...existing };
+
+    if (fullName) nextHints.fullName = seal(fullName);
+    if (dob) nextHints.dob = seal(dob);
+    if (pan) nextHints.pan = seal(pan);
+
+    await ref.set(
+      {
+        statementHints: nextHints,
+        statementTried: FieldValue.delete(),
+      },
+      { merge: true }
+    );
+    await cleanupDottedLegacyFields(ref);
+
+    const updated = await ref.get();
+    return NextResponse.json({ ok: true, ...formatStatus(updated.data()) });
+  } catch (e) {
+    console.warn('POST statement hints failed:', (e as Error).message);
+    return NextResponse.json({ error: 'Could not save statement hints.' }, { status: 500 });
   }
-
-  const fullName = normalizeField(body.fullName, 120);
-  const dob = normalizeField(body.dob, 32);
-  const pan = normalizeField(body.pan, 16)?.toUpperCase() || null;
-
-  const patch: Record<string, unknown> = {};
-  const setOrDelete = (key: 'fullName' | 'dob' | 'pan', value: string | null) => {
-    patch[`statementHints.${key}`] = value ? seal(value) : FieldValue.delete();
-  };
-
-  setOrDelete('fullName', fullName);
-  setOrDelete('dob', dob);
-  setOrDelete('pan', pan);
-
-  await ref.set(patch, { merge: true });
-
-  return NextResponse.json({
-    ok: true,
-    hasHints: Boolean(fullName || dob || pan),
-    fields: {
-      fullName: Boolean(fullName),
-      dob: Boolean(dob),
-      pan: Boolean(pan),
-    },
-  });
 }
