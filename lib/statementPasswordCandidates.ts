@@ -7,6 +7,12 @@ export type StatementPasswordHints = {
   last4?: string;
 };
 
+/** Strip all non-digit characters from a DOB string. */
+function stripDigits(val: string | undefined): string | undefined {
+  if (!val) return undefined;
+  return val.replace(/\D/g, '');
+}
+
 const MAX_CANDIDATES = 20;
 
 // Deterministic candidate generation from subject, text, and optional hints.
@@ -33,7 +39,7 @@ export function buildStatementPasswordCandidates({
   // 1. Direct hints (fullName, dob, pan, last4) - already decrypted
   if (hints) {
     addIf(hints.fullName);
-    addIf(hints.dob);
+    addIf(stripDigits(hints.dob));
     addIf(hints.pan);
     addIf(hints.last4);
   }

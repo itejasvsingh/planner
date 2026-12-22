@@ -135,6 +135,34 @@ export const gmailSetStatementMonths = (months: 3 | 6 | 12) =>
 export const gmailFindStatements = () =>
   call<StatementLists & { status: 'ok' | 'not_connected' | 'reconnect'; reading?: boolean }>('/api/gmail/statements/find', { method: 'POST' });
 
+export type StatementHintStatus = {
+  hasHints: boolean;
+  fields: {
+    fullName: boolean;
+    dob: boolean;
+    pan: boolean;
+  };
+};
+
+export type StatementHintInput = {
+  fullName?: string | null;
+  dob?: string | null;
+  pan?: string | null;
+  clear?: boolean;
+};
+
+export const gmailStatementHints = () =>
+  call<StatementHintStatus>('/api/gmail/statements/hints');
+
+export const gmailSaveStatementHints = (payload: StatementHintInput) =>
+  call<StatementHintStatus>('/api/gmail/statements/hints', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const gmailClearStatementHints = () =>
+  gmailSaveStatementHints({ clear: true });
+
 /** An account whose alerts never quote a balance: type the balance in once; later transactions move it. */
 export const setAccountBalance = (bankId: string, last4: string, balance: number) =>
   call<{ ok: true }>('/api/money/accounts', { method: 'POST', body: JSON.stringify({ setBalance: { bankId, last4, balance } }) });

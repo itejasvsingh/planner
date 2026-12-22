@@ -8,6 +8,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { Radius } from '@/constants/theme';
 import { triggerHaptic } from '@/lib/haptics';
 import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus } from '@/lib/gmail-connect';
+import { gmailStatementHints, gmailSaveStatementHints, gmailClearStatementHints } from '@/lib/gmail-connect';
 import BankPicker from '@/components/BankPicker';
 
 const PRIVACY_URL = 'https://alignplanner.vercel.app/privacy';
@@ -40,6 +41,11 @@ export default function GmailScreen() {
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [pickingBanks, setPickingBanks] = useState(false);
+  const [hintName, setHintName] = useState('');
+  const [hintDob, setHintDob] = useState('');
+  const [hintPan, setHintPan] = useState('');
+  const [hintStatus, setHintStatus] = useState<StatementHintStatus | null>(null);
+  const [savingHints, setSavingHints] = useState(false);
   const [bankSummary, setBankSummary] = useState<string>('All banks');
 
   const loadBanks = useCallback(async () => {
@@ -69,6 +75,10 @@ export default function GmailScreen() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    gmailStatementHints().then(setHintStatus).catch(() => {});
+  }, []);
 
   const syncNow = useCallback(async (quiet = false) => {
     setBusy('sync');
@@ -137,6 +147,36 @@ export default function GmailScreen() {
     }
   };
 
+async function onSaveHints() {
+  setSavingHints(true);
+  try {
+    const res = await gmailSaveStatementHints({
+      fullName: hintName || null,
+      dob: hintDob || null,
+      pan: hintPan || null,
+    });
+    setHintStatus(res);
+    setHintName('');
+    setHintDob('');
+    setHintPan('');
+  } finally {
+    setSavingHints(false);
+  }
+}
+
+async function onClearHints() {
+  setSavingHints(true);
+  try {
+    const res = await gmailClearStatementHints();
+    setHintStatus(res);
+    setHintName('');
+    setHintDob('');
+    setHintPan('');
+  } finally {
+    setSavingHints(false);
+  }
+}
+
   const connected = status?.connected ? status : null;
 
   return (
@@ -184,6 +224,52 @@ export default function GmailScreen() {
         )}
       </View>
 
+  {hintStatus?.hasHints || hintStatus ? (
+    <View style={styles.card}>
+      <Text style={styles.title}>Statement password hints</Text>
+      <Text style={styles.sub}>
+        {hintStatus?.hasHints
+          ? `Saved (${[
+              hintStatus.fields.fullName && 'Name',
+              hintStatus.fields.dob && 'DOB',
+              hintStatus.fields.pan && 'PAN',
+            ]
+              .filter(Boolean)
+              .join(', ')})`
+          : 'Optional sealed details used only on locked PDFs before manual entry.'}
+      </Text>
+      <TextInput
+        onChangeText={setHintName}
+        placeholder="Full name on statements"
+        style={styles.input}
+        value={hintName}
+      />
+      <TextInput
+        onChangeText={setHintDob}
+        placeholder="DOB (DD/MM/YYYY or YYYY-MM-DD)"
+        style={styles.input}
+        value={hintDob}
+      />
+      <TextInput
+        autoCapitalize="characters"
+        onChangeText={setHintPan}
+        placeholder="PAN (optional)"
+        style={styles.input}
+        value={hintPan}
+      />
+      <View style={styles.actions}>
+        <Pressable disabled={savingHints} onPress={() => onSaveHints()}>
+          <Text>{savingHints ? 'Saving...' : 'Save hints'}</Text>
+        </Pressable>
+        {hintStatus?.hasHints ? (
+          <Pressable disabled={savingHints} onPress={() => onClearHints()}>
+            <Text>Clear</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  ) : null}
+
       <View style={styles.links}>
         <Pressable onPress={() => router.push('/settings/email')}>
           <Text style={{ color: c.accent, fontSize: 13, fontWeight: '600' }}>Use Apps Script instead</Text>
@@ -206,4 +292,5 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10 },
   btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 16, borderRadius: Radius.md },
   links: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
+  input: { height: 48, borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, fontSize: 16 },
 });
