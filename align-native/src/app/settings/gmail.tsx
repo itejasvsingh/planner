@@ -7,7 +7,7 @@ import { Mail, RefreshCw } from 'lucide-react-native';
 import { useTheme } from '@/hooks/use-theme';
 import { Radius } from '@/constants/theme';
 import { triggerHaptic } from '@/lib/haptics';
-import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus } from '@/lib/gmail-connect';
+import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus, type StatementHintStatus } from '@/lib/gmail-connect';
 import { gmailStatementHints, gmailSaveStatementHints, gmailClearStatementHints } from '@/lib/gmail-connect';
 import BankPicker from '@/components/BankPicker';
 
@@ -83,6 +83,8 @@ export default function GmailScreen() {
   const syncNow = useCallback(async (quiet = false) => {
     setBusy('sync');
     try {
+      await load();
+      gmailStatementHints().then(setHintStatus).catch(() => {});
       const r = await gmailSyncNow();
       if (!quiet || r.added || r.status !== 'ok') {
         setNote({
@@ -90,7 +92,6 @@ export default function GmailScreen() {
           text: r.status === 'ok' ? (r.added ? `Added ${r.added} transaction${r.added === 1 ? '' : 's'}.` : 'Up to date.') : r.message || 'Sync failed.',
         });
       }
-      await load();
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
     } finally {

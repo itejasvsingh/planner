@@ -113,7 +113,7 @@ export type StatementGroup = {
   locked: boolean | null; hasPassword: boolean; wrongPassword: boolean; selected: boolean; /** The saved password opened a statement */ verified?: boolean; /** The latest one opened but couldn't be read */ unreadable?: boolean;
 };
 import type { StatementRecord } from '@/lib/statement-summary';
-export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[];
+export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[]; /** Generator tracking metadata from the last Gmail sync */ statementGeneratorLast?: { used: boolean; triedCount: number; result: 'unlocked' | 'missed' | 'not_needed'; at?: number; };
   /** When Gmail was last searched for statements */ searchedAt?: number | null;
   /** Statements Align opened in the window */ read?: StatementRecord[];
 };
@@ -143,10 +143,15 @@ export type StatementHintStatus = {
     pan: boolean;
   };
   lastGeneratorRun?: {
-    used: number;
+    used: boolean;
     triedCount: number;
     result: 'unlocked' | 'missed' | 'not_needed';
     at?: number;
+    preview?: {
+      fullName?: string;
+      dob?: string;
+      pan?: string;
+    };
   };
 };
 
