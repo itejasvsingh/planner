@@ -218,8 +218,22 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
     );
   };
 
+  // Show generator summary at top if available (from gmail_links storage)
+  const generatorLast = lists?.statementGeneratorLast;
+  const generatorInfo = generatorLast
+    ? (
+      <View style={{ marginBottom: 8, padding: 8, backgroundColor: c.backgroundMuted, borderRadius: Radius.md }}>
+        <Text style={{ color: c.textTertiary, fontSize: 11 }}>Generator: tried {generatorLast.triedCount} hints{" "}
+          {generatorLast.result === 'unlocked' && <Text style={{ color: c.income }}>unlocked</Text>}{" "}
+          {generatorLast.result === 'missed' && <Text style={{ color: c.warning }}>missed</Text>}{" "}
+          {generatorLast.result === 'not_needed' && <Text style={{ color: c.textSecondary }}>not needed</Text>}
+        </Text>
+      </View>
+    ) : null;
+
   return (
     <View style={{ gap: 8, marginTop: 8 }}>
+      {generatorInfo}
       <Text style={[styles.header, { color: c.textTertiary }]}>Statements</Text>
       <View style={[styles.list, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
         {shown.map(({ rec, sum }, i) => {

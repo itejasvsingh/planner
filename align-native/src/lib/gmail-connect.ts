@@ -142,6 +142,12 @@ export type StatementHintStatus = {
     dob: boolean;
     pan: boolean;
   };
+  lastGeneratorRun?: {
+    used: number;
+    triedCount: number;
+    result: 'unlocked' | 'missed' | 'not_needed';
+    at?: number;
+  };
 };
 
 export type StatementHintInput = {

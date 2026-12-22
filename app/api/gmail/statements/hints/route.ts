@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
 
   const snap = await db.collection('gmail_links').doc(user.phone).get();
   const hints = (snap.data()?.statementHints || {}) as Record<string, string>;
+  const generatorLast = snap.data()?.statementGeneratorLast;
 
   return NextResponse.json({
     hasHints: Boolean(hints.fullName || hints.dob || hints.pan),
@@ -31,6 +32,14 @@ export async function GET(req: NextRequest) {
       dob: Boolean(hints.dob),
       pan: Boolean(hints.pan),
     },
+    lastGeneratorRun: generatorLast
+      ? {
+          used: generatorLast.used,
+          triedCount: generatorLast.triedCount,
+          result: generatorLast.result,
+          at: generatorLast.at,
+        }
+      : undefined,
   });
 }
 

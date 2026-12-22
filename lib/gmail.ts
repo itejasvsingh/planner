@@ -458,6 +458,11 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
       const tried: Record<string, { bank: string; v: number }> = { ...(link.statementTried || {}) };
       const passwords: Record<string, StatementPassword> = link.statementPasswords || {};
       const status: Record<string, StatementState> = {};
+      // Generator tracking: count how many candidates were tried and the result
+      let generatorUsed = Number(link.statementGeneratorLast?.used ?? 0);
+      let generatorTriedCount = Number(link.statementGeneratorLast?.triedCount ?? 0);
+      let generatorResult: 'unlocked' | 'missed' | 'not_needed' = link.statementGeneratorLast?.result ?? 'not_needed';
+      let generatorAt = link.statementGeneratorLast?.at;
       const found = await list(statementPdfQuery(statementSenders, statementAfter), 100);
       const todo = found.ids
         .filter((id) => (!done.has(id) || !billIds.has(id)) && !(tried[id] && passwordVersion(passwords, tried[id].bank.replace(/__card$/, '')) === tried[id].v))
@@ -503,6 +508,8 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
             const candidates = buildStatementPasswordCandidates({ subject, text, hints, maxCandidates: 20 });
 
             for (const candidate of candidates) {
+              generatorUsed++;
+              generatorTriedCount++;
               const attempt = await readStatement(buf, candidate);
               if (attempt.status !== 'password') {
                 res = attempt;
@@ -512,7 +519,20 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
                 passwords[targetSlot] = sealedEntry;
                 patch[`statementPasswords.${targetSlot}`] = sealedEntry;
                 break;
+              } else {
+                // Statement unlocked!
+                generatorResult = 'unlocked';
+                generatorAt = Date.now();
+                // Save the verified password
+                if (opener && !passwords[opener]?.verified) patch[`statementPasswords.${opener}.verified`] = true;
+                generatorTriedCount--; // we found it, don't count the remaining candidates
+                break;
               }
+            }
+            // If we exhausted all candidates without unlocking
+            if (!opener && generatorResult !== 'unlocked') {
+              generatorResult = 'missed';
+              generatorAt = Date.now();
             }
           }
           // The password that opened it is now known to work
@@ -581,8 +601,11 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
         patch.statementIndex = index.map((x) => (kindOf.has(x.id) ? { ...x, kind: kindOf.get(x.id)! } : x));
       }
       patch.statementTried = tried;
+      // Save generator tracking summary
+      const generatorSummary = { used: generatorUsed, triedCount: generatorTriedCount, result: generatorResult, at: generatorAt };
+      patch.statementGeneratorLast = generatorSummary;
       for (const [b, st] of Object.entries(status)) patch[`statementStatus.${b}`] = st;
-    }
+    
 
     const notes: string[] = [];
     if (throttled) notes.push('Gmail asked Align to slow down; it continues in the next check.');

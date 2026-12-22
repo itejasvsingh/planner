@@ -196,6 +196,16 @@ async function onClearHints() {
           <Text style={{ color: note.ok ? c.income : c.warning, fontSize: 13, fontWeight: '600' }}>{note.text}</Text>
         )}
 
+      {hintStatus?.lastGeneratorRun && (
+        <Text style={{ color: c.textTertiary, fontSize: 12, marginTop: 8 }}>
+          Generator: tried {hintStatus.lastGeneratorRun.triedCount} hints{" "}
+          {hintStatus.lastGeneratorRun.result === 'unlocked' && <Text style={{ color: c.income }}>unlocked</Text>}
+          {hintStatus.lastGeneratorRun.result === 'missed' && <Text style={{ color: c.warning }}>missed</Text>}
+          {hintStatus.lastGeneratorRun.result === 'not_needed' && <Text style={{ color: c.textSecondary }}>not needed</Text>}
+          {hintStatus.lastGeneratorRun.at && <Text style={{ fontSize: 11 }}>at {new Date(hintStatus.lastGeneratorRun.at).toLocaleDateString()}</Text>}
+        </Text>
+      )}
+
         {loading && !status ? (
           <ActivityIndicator color={c.accent} />
         ) : connected ? (
