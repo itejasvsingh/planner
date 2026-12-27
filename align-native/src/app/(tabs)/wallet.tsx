@@ -76,6 +76,7 @@ export default function WalletScreen() {
     try { void AsyncStorage.setItem('@align_wallet_tab', next); } catch { /* ignore storage errors */ }
   };
   const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
+  const [addingCard, setAddingCard] = useState(false);
   const [cardBusy, setCardBusy] = useState<string | null>(null);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -168,7 +169,7 @@ export default function WalletScreen() {
               {adjusted?.cards.length === 0 ? (
                 <View style={styles.empty}>
                   <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No cards yet. Add one to track dues.</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setSheetCard(null)} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill, backgroundColor: c.accentFill }]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setAddingCard(true)} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill, backgroundColor: c.accentFill }]}>
                     <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 14 }}>Add a card</Text>
                   </Pressable>
                 </View>
@@ -208,6 +209,11 @@ export default function WalletScreen() {
                     </View>
                   )
                 })
+              )}
+              {!!adjusted?.cards.length && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setAddingCard(true)} hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 14 }}>
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>Add a card</Text>
+                </Pressable>
               )}
             </View>
           )}
@@ -301,12 +307,13 @@ export default function WalletScreen() {
       <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} />
       <CardSheet
         phone={phone}
-        visible={sheetCard !== null}
+        visible={addingCard || sheetCard !== null}
         card={sheetCard}
-        onClose={() => setSheetCard(null)}
+        onClose={() => { setSheetCard(null); setAddingCard(false); }}
         onEditTransaction={setEditing}
         onSaved={async () => {
           setSheetCard(null);
+          setAddingCard(false);
           await refreshCards(phone);
         }}
       />
