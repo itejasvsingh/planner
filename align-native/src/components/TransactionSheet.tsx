@@ -3,6 +3,7 @@ import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Colors, Radius, Type } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { ChevronDown, ChevronUp, MapPin, X, Trash2 } from 'lucide-react-native';
 import { useState, useEffect, useRef } from 'react';
 import SegmentedControl from './SegmentedControl';
@@ -55,6 +56,7 @@ interface TransactionSheetProps {
 
 export default function TransactionSheet({ visible, onClose, item, onSave, onDelete, items = [], awareness, onPatchItem, friends = [], groups = [], groupDrafts, startSplit = false }: TransactionSheetProps) {
     const { isDark } = useTheme();
+    const sheetBottom = useSheetBottom();
     const c = isDark ? Colors.dark : Colors.light;
     const { config: categoryConfig, merchantRule } = useCategoryConfig();
     // Once you pick a category yourself, typing a known merchant doesn't change it
@@ -227,7 +229,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                 behavior="padding"
                 style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
             >
-                <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 32, maxHeight: '92%' }}>
+                <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: sheetBottom, maxHeight: '92%' }}>
                     
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                         <Text style={[Type.title, { color: c.text }]}>{item ? 'Edit transaction' : 'New transaction'}</Text>

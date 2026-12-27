@@ -8,6 +8,7 @@ import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Radius, Shadow } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { usePhone } from '@/lib/phone-context';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import { boughtBuys, openBuys, parseBuyText, shareText, totalPrice, type BuyItem } from '@/lib/buy';
@@ -149,6 +150,7 @@ function BuySheet({ item, onClose, onSave, onDelete }: { item: BuyItem | null; o
   const [placeName, setPlaceName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const sheetBottom = useSheetBottom();
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   // Fill the form when a different item opens
@@ -178,7 +180,7 @@ function BuySheet({ item, onClose, onSave, onDelete }: { item: BuyItem | null; o
   return (
     <Modal visible={!!item} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
-        <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 32, gap: 12, maxHeight: '90%' }}>
+        <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: sheetBottom, gap: 12, maxHeight: '90%' }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
             <Text style={{ color: c.text, fontSize: 19, fontWeight: '700' }}>Edit item</Text>
             {input('What to buy', 'title')}

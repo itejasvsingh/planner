@@ -280,7 +280,7 @@ export default function GmailScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: 16, gap: 14 },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: 16, paddingBottom: 88, gap: 14 },
   card: { borderRadius: Radius.lg, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontSize: 18, fontWeight: '700' },

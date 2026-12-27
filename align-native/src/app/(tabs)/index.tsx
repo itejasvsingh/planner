@@ -8,6 +8,7 @@ import BuyCard from '@/components/BuyCard';
 import { Skeleton } from '@/components/ui/skeleton';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
 import { useTheme } from '@/hooks/use-theme';
+import { useTabBarSpace } from '@/lib/bottom-space';
 import { Radius, Shadow } from '@/constants/theme';
 import { addDays, formatDateKey, parseDateKey, timeToMinutes, todayKey, clock } from '@/lib/dates';
 import { moveOptions } from '@/lib/reschedule';
@@ -26,6 +27,7 @@ type Filter = typeof FILTERS[number];
 
 export default function DailyScreen() {
   const theme = useTheme();
+  const tabSpace = useTabBarSpace();
   const c = theme;
   const { phone } = usePhone();
   const { items, loading, error, toggleDone, deleteItem, addItem, refresh, updateItem } = usePlannerItems(phone);
@@ -412,7 +414,7 @@ export default function DailyScreen() {
       </ScrollView>
 
       {deleted && (
-        <View style={[styles.undoBar, { backgroundColor: c.text }, Shadow.raised]} accessibilityLiveRegion="polite">
+        <View style={[styles.undoBar, { bottom: tabSpace + 90, backgroundColor: c.text }, Shadow.raised]} accessibilityLiveRegion="polite">
           <Text style={{ color: c.background, flex: 1, fontWeight: '600' }} numberOfLines={1}>Deleted “{deleted.title}”</Text>
           <Pressable accessibilityRole="button" onPress={() => void undoDelete()} hitSlop={8} style={styles.undoBtn}>
             <Undo2 color={c.background} size={16} />
@@ -456,7 +458,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scroll: {
-    paddingBottom: 150,
+    paddingBottom: 190,
   },
   content: {
     paddingHorizontal: 16,

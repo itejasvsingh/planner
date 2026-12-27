@@ -68,7 +68,7 @@ export default function InvestScreen() {
     <>
       <ScrollView
         style={{ flex: 1, backgroundColor: c.background }}
-        contentContainerStyle={{ paddingBottom: 150 }}
+        contentContainerStyle={{ paddingBottom: 190 }}
         showsVerticalScrollIndicator={false}
         onScroll={collapseQuickAddOnScroll}
         scrollEventThrottle={16}

@@ -190,6 +190,8 @@
   never email text. Wallet → "SMS & Gmail log" (`components/finance/MessageLog.tsx`) corrects both ways: remove a counted one, or add a skipped one.
 - Phone first: the owner uses the Android app. It draws edge to edge, so the window does NOT shrink for the keyboard: every sheet or page with an input needs `<KeyboardAvoidingView behavior="padding">`
   on Android too (settings pages get it from `settings/_layout.tsx`; the quick-add bar uses `lib/use-keyboard-height.ts`), and every `Modal` needs `onRequestClose` for the back button.
+  The owner's phone has the three-button navigation bar (48 high): never hard-code space at the bottom; use `useSheetBottom` / `useTabBarSpace` (`lib/bottom-space.ts`) and check both
+  navigation styles on the emulator (`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton`).
   The tab bar is solid on Android (blur let lists show through). `ScreenHeader` is one row: title, actions, account button (opens Settings; there is no side menu). Quick add is only a button on Wallet and Invest.
   Dates read "27 Dec" (`en-GB`), times "1:06 PM" (`clock` in `lib/dates.ts`). Wallet → Accounts → tap one = `AccountSheet.tsx`; `MissingBalances.tsx` asks once for balances alerts never quote.
 - Statement password guesses (`lib/statementPasswordCandidates.ts`, pure; Settings → Gmail → "Open locked statements for me", `/api/gmail/statements/hints`): only for the person's own statements, from the name, birth date and

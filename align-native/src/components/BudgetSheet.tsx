@@ -4,6 +4,7 @@ import { Text, TextInput } from '@/components/ui/text';
 import { X } from 'lucide-react-native';
 import { Pressable } from '@/components/ui/pressable';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { Radius, Type } from '@/constants/theme';
 import { categoriesFor, tintColors } from '@/lib/categories';
 import { useCategoryConfig } from '@/lib/use-category-config';
@@ -32,6 +33,7 @@ export default function BudgetSheet({
   onSave: (updates: Record<string, number>) => Promise<void>;
 }) {
   const c = useTheme();
+  const sheetBottom = useSheetBottom();
   const { config: categoryConfig } = useCategoryConfig();
   const expenseCategories = categoriesFor('expense', categoryConfig);
   const [amount, setAmount] = useState('');
@@ -67,7 +69,7 @@ export default function BudgetSheet({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheet, { backgroundColor: c.background }]}>
+        <View style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: c.background }]}>
           <View style={styles.headerRow}>
             <Text style={[Type.title, { color: c.text }]}>Budget</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close budget" onPress={onClose} style={[styles.close, { backgroundColor: c.backgroundMuted }]}>

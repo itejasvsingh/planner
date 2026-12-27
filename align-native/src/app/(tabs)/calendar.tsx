@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { useTheme } from '@/hooks/use-theme';
+import { useTabBarSpace } from '@/lib/bottom-space';
 import { CalendarClock, Check, ChevronLeft, ChevronRight, CreditCard, ImagePlus, Plus, Trash2, X } from 'lucide-react-native';
 import { Radius, Shadow } from '@/constants/theme';
 
@@ -31,6 +32,7 @@ const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 export default function CalendarScreen() {
   const theme = useTheme();
+  const tabSpace = useTabBarSpace();
   const { phone } = usePhone();
   const { items, toggleDone, deleteItem, updateItem, addItem } = usePlannerItems(phone);
   const router = useRouter();
@@ -248,7 +250,7 @@ export default function CalendarScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.background }]}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 150 }} showsVerticalScrollIndicator={false} onScroll={collapseQuickAddOnScroll} scrollEventThrottle={16}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 190 }} showsVerticalScrollIndicator={false} onScroll={collapseQuickAddOnScroll} scrollEventThrottle={16}>
         <ScreenHeader
           title="Calendar"
           actions={
@@ -486,7 +488,7 @@ export default function CalendarScreen() {
 
 
       {selecting && (
-        <View style={[styles.bulkBar, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, Shadow.card]}>
+        <View style={[styles.bulkBar, { bottom: tabSpace + 12, backgroundColor: theme.backgroundElement, borderColor: theme.border }, Shadow.card]}>
           <Pressable
             accessibilityRole="button"
             onPress={() => setSelectedIds(selectedIds.size === selectedDayItems.length ? new Set() : new Set(selectedDayItems.map(i => i.id)))}

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, ChevronRight, CircleCheck, FileUp, Lock, X } from 'lucide-react-native';
 
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { Radius } from '@/constants/theme';
 import { usePhone } from '@/lib/phone-context';
 import { usePlannerItems } from '@/lib/use-planner-items';
@@ -63,6 +64,7 @@ function PrimaryButton({ c, label, onPress, disabled, icon }: { c: Theme; label:
  */
 export default function ImportStatementScreen() {
   const c = useTheme();
+  const sheetBottom = useSheetBottom();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { phone } = usePhone();
@@ -324,7 +326,7 @@ export default function ImportStatementScreen() {
         </View>
         <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => setEditing(null)}>
           <Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={() => setEditing(null)}>
-            <Pressable style={[styles.sheet, { backgroundColor: c.background }]} onPress={() => {}}>
+            <Pressable style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: c.background }]} onPress={() => {}}>
               <View style={styles.sheetHead}>
                 <Text style={[styles.summaryTitle, { color: c.text, flex: 1 }]} numberOfLines={1}>{editing?.merchant}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setEditing(null)} style={[styles.round, { backgroundColor: c.backgroundMuted }]}>

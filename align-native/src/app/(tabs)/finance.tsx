@@ -14,6 +14,7 @@ import { dueLabel, upcomingPayments } from '@/lib/upcoming';
 import { cardTitle } from '@/lib/card-format';
 import { Colors, Radius, Shadow, Type } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useTabBarSpace } from '@/lib/bottom-space';
 import TransactionSheet from '@/components/TransactionSheet';
 import CycleStepper, { cycleName } from '@/components/finance/CycleStepper';
 import FriendsCard from '@/components/finance/FriendsCard';
@@ -73,6 +74,7 @@ const SOURCE_LABEL: Record<string, string> = { sms: 'SMS', email: 'Email', gmail
 export default function FinanceScreen() {
     const { phone } = usePhone();
     const theme = useTheme();
+    const tabSpace = useTabBarSpace();
     const c = theme.isDark ? Colors.dark : Colors.light;
     
     const { items, loading, updateItem, deleteItem, addItem, refresh } = usePlannerItems(phone);
@@ -335,7 +337,7 @@ export default function FinanceScreen() {
         <>
             <ScrollView
                 style={{ flex: 1, backgroundColor: c.background }}
-                contentContainerStyle={{ paddingBottom: 150 }}
+                contentContainerStyle={{ paddingBottom: 190 }}
                 showsVerticalScrollIndicator={false}
                 onScroll={collapseQuickAddOnScroll}
                 scrollEventThrottle={16}
@@ -733,7 +735,7 @@ export default function FinanceScreen() {
                 onSave={saveBudgets}
             />
             {selecting && (
-                <View style={[styles.bulkBar, { backgroundColor: c.backgroundElement, borderColor: c.border }, Shadow.raised]}>
+                <View style={[styles.bulkBar, { bottom: tabSpace + 12, backgroundColor: c.backgroundElement, borderColor: c.border }, Shadow.raised]}>
                     <Pressable accessibilityRole="button" accessibilityLabel="Stop selecting" onPress={clearSelection} hitSlop={8} style={styles.bulkIcon}>
                         <X color={c.textSecondary} size={18} />
                     </Pressable>

@@ -5,6 +5,7 @@ import { ChevronLeft, EyeOff, Plus, Trash2, X } from 'lucide-react-native';
 import { Pressable } from '@/components/ui/pressable';
 import SegmentedControl from '@/components/SegmentedControl';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { Radius, Type } from '@/constants/theme';
 import {
   CATEGORY_ICONS,
@@ -67,6 +68,7 @@ export default function CategoryManager({
   saveBudgets: (updates: Record<string, number>) => Promise<void>;
 }) {
   const c = useTheme();
+  const sheetBottom = useSheetBottom();
   const { config, saveConfig } = useCategoryConfig();
   const [kind, setKind] = useState<CategoryKind>(initialKind);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -342,7 +344,7 @@ export default function CategoryManager({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={() => (editing ? setEditing(null) : onClose())}>
       <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheet, { backgroundColor: c.background }]}>
+        <View style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: c.background }]}>
           <View style={styles.header}>
             {editing && (
               <Pressable accessibilityRole="button" accessibilityLabel="Back to categories" onPress={() => setEditing(null)} style={[styles.round, { backgroundColor: c.backgroundMuted }]}>

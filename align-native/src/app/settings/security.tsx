@@ -191,7 +191,7 @@ export default function SecuritySettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: 16, paddingBottom: 60, gap: 24 },
+  content: { padding: 16, paddingBottom: 88, gap: 24 },
   group: { gap: 8 },
   groupHeader: { fontSize: 12, fontWeight: '700', paddingLeft: 4, letterSpacing: 0.6 },
   groupFooter: { fontSize: 13, paddingHorizontal: 16, lineHeight: 18 },

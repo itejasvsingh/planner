@@ -4,6 +4,7 @@ import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { X } from 'lucide-react-native';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import SplitEditor, { SplitPerson } from './SplitEditor';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import { usePhone } from '@/lib/phone-context';
@@ -17,6 +18,7 @@ interface SplitEditorModalProps {
 
 export default function SplitEditorModal({ visible, onClose, expense }: SplitEditorModalProps) {
   const theme = useTheme();
+  const sheetBottom = useSheetBottom();
   const { phone } = usePhone();
   const { saveSplit } = usePlannerItems(phone);
   const slideAnim = useRef(new Animated.Value(600)).current;
@@ -59,7 +61,7 @@ export default function SplitEditorModal({ visible, onClose, expense }: SplitEdi
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         
-        <Animated.View style={[styles.sheet, { backgroundColor: theme.background, transform: [{ translateY: slideAnim }] }]}>
+        <Animated.View style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: theme.background, transform: [{ translateY: slideAnim }] }]}>
           <View style={styles.header}>
             <View>
               <Text style={[styles.title, { color: theme.text }]}>Split Expense</Text>

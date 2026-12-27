@@ -5,6 +5,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { Calendar, Wallet, Target, X, Plus, Trash2, CheckCircle2, Circle } from 'lucide-react-native';
 
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { usePhone } from '@/lib/phone-context';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import { DatePick, TimePick } from '@/components/form/QuickPick';
@@ -26,6 +27,7 @@ type TabType = 'task' | 'expense' | 'goal';
 
 export default function ItemModal({ visible, onClose, initialItem, defaultDate, defaultType = 'task' }: ItemModalProps) {
   const theme = useTheme();
+  const sheetBottom = useSheetBottom();
   const { phone } = usePhone();
   const { addTask, addExpense, addGoal, updateItem } = usePlannerItems(phone);
   
@@ -237,7 +239,7 @@ export default function ItemModal({ visible, onClose, initialItem, defaultDate, 
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={() => !saving && onClose()} />
         
-        <Animated.View style={[styles.sheet, { backgroundColor: theme.background, transform: [{ translateY: slideAnim }] }]}>
+        <Animated.View style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: theme.background, transform: [{ translateY: slideAnim }] }]}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: theme.text }]}>{initialItem ? (activeTab === 'goal' ? 'Edit goal' : activeTab === 'expense' ? 'Edit expense' : 'Edit task') : 'Add new'}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close editor" disabled={saving} onPress={onClose} hitSlop={10} style={[styles.closeBtn, { backgroundColor: theme.backgroundMuted }]}>

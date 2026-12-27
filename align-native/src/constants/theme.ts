@@ -147,5 +147,8 @@ export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;
 
 export const TabBarHeight = 60;
-/** Space under the tab items: the home indicator needs ~20pt, not the full 34pt safe-area inset. */
-export const tabBarBottomPadding = (bottomInset: number) => Math.max(bottomInset - 14, 0);
+/**
+ * Space under the tab items. Android's three-button navigation bar (48) is a solid strip, so all of it is needed;
+ * the iPhone home indicator and Android's gesture line are thin, and need less than the full inset.
+ */
+export const tabBarBottomPadding = (bottomInset: number) => (Platform.OS === 'android' && bottomInset >= 40 ? bottomInset : Math.max(bottomInset - 14, 0));

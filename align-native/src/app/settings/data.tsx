@@ -103,7 +103,7 @@ export default function YourDataScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },
+  content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 88 },
   title: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4, marginLeft: 16, marginBottom: 7 },
   card: { borderRadius: 14, borderWidth: 1 },
   button: { height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

@@ -3,6 +3,7 @@ import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useSheetBottom } from '@/lib/bottom-space';
 import { parseDateKey } from '@/lib/dates';
 import { itemDateKey, type PlannerItem } from '@/lib/planner-item';
 import { moveOptions } from '@/lib/reschedule';
@@ -19,10 +20,11 @@ export default function MoveSheet({ item, today, onMove, onPick, onClose }: {
   onClose: () => void;
 }) {
   const c = useTheme();
+  const sheetBottom = useSheetBottom();
   return (
     <Modal visible={item !== null} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={[styles.sheet, { backgroundColor: c.background }]} onPress={() => {}}>
+        <Pressable style={[styles.sheet, { paddingBottom: sheetBottom, backgroundColor: c.background }]} onPress={() => {}}>
           {item && (
             <>
               <Text style={{ color: c.text, fontSize: 17, fontWeight: '800' }} numberOfLines={2}>Move “{item.title}”</Text>
