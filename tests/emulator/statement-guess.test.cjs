@@ -130,3 +130,39 @@ test('a password found for a statement that turns out to be the other kind is ke
   assert.ok(d.statementPasswords.hdfc__card && d.statementPasswords.hdfc, 'saved under both');
   assert.equal((await hdfc()).hasPassword, true, 'nothing to ask for');
 });
+
+const statementsOf = async () => (await db.collection('money_accounts').doc(PHONE).collection('statements').get()).docs.map((d) => d.data());
+
+test('a statement that couldn’t be read is opened again once the reader improves, and one that hit an error isn’t dropped', async () => {
+  await db.collection('money_accounts').doc(PHONE).collection('statements').doc('s1').set({ id: 's1', bankId: 'hdfc', bankName: 'HDFC Bank', kind: 'account', last4: null, state: 'unreadable', at: Date.now() });
+  await link().update({ statementMsgIds: ['s1'], statementBillIds6: ['s1'], statementReaderVersion: 0 });
+  const real = global.fetch;
+  // Gmail fails while the file is being fetched: kept for the next check
+  global.fetch = async (u, o) => (/attachments/.test(String(u)) ? json({ error: { message: 'backend error' } }, 500) : real(u, o));
+  await sync();
+  global.fetch = real;
+  assert.ok(!(await state()).statementMsgIds.includes('s1'), 'still to be read');
+  await sync();
+  const [rec] = await statementsOf();
+  assert.deepEqual([rec.state, rec.rows > 0], ['ok', true]);
+  assert.ok((await state()).statementMsgIds.includes('s1'));
+});
+
+test('a leaflet attached before the statement is passed over', async () => {
+  await db.collection('money_accounts').doc(PHONE).collection('statements').doc('s1').delete();
+  await link().update({ statementMsgIds: [], statementBillIds6: [] });
+  // Not a statement: opens, has no transactions
+  const leaflet = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj trailer<</Root 1 0 R>>');
+  mailbox[0].payload.parts.splice(1, 0, { mimeType: 'application/pdf', filename: 'Terms.pdf', body: { data: b64(leaflet), size: leaflet.length } });
+  await sync();
+  assert.equal((await statementsOf()).find((r) => r.id === 's1')?.state, 'ok');
+});
+
+test('details saved while Gmail is already being checked are used as soon as that check ends', async () => {
+  const { readInBackground } = jiti(path.join(__dirname, '../../lib/statementReader.ts'));
+  mailbox[0].payload.parts.splice(1, 1);
+  await link().update({ statementMsgIds: [], statementBillIds6: [], syncingSince: Date.now() });
+  setTimeout(() => link().update({ syncingSince: null }), 1500);
+  await readInBackground(PHONE, Date.now());
+  assert.ok((await state()).statementMsgIds.includes('s1'), 'read in the same request');
+});

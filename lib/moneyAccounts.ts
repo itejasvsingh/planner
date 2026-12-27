@@ -364,7 +364,7 @@ export async function setBankCardsClosed(phone: string, issuer: string, closed: 
 /** One statement Align opened (money_accounts/<phone>/statements/<msgId>, server-only): what it covered, for the Wallet summary. */
 export type StatementRecord = {
   id: string; bankId: string; bankName: string; kind: 'account' | 'card'; last4: string | null; product?: string | null;
-  state: 'ok' | 'unreadable'; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
+  state: 'ok' | 'unreadable'; /** Why it couldn't be read: a picture, or a layout Align doesn't know yet */ reason?: 'scan' | 'layout' | null; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
   /** Card statements: whether its due date and amount were found, and what they were. */
   billFound?: boolean; bill?: { totalDue: number; minDue: number | null; dueDate: string } | null;
   /** The statement's own summary (previous balance, payments received, purchases, finance charges). */
@@ -373,6 +373,11 @@ export type StatementRecord = {
 
 export async function saveStatementRecord(phone: string, rec: StatementRecord) {
   await root(phone).collection('statements').doc(rec.id).set(rec, { merge: true });
+}
+
+/** Statements that opened but couldn't be read, to try again when the reader improves. */
+export async function unreadStatementIds(phone: string): Promise<string[]> {
+  return (await root(phone).collection('statements').where('state', '==', 'unreadable').get()).docs.map((d) => d.id);
 }
 
 /** Statements read since `sinceMs`, newest first (at most 30). */

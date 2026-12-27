@@ -211,3 +211,8 @@
   Self Transfer. `plausibleDate` ignores a day after the message came, or 60+ days before.
 - Statement password results: `statementGroups` returns `guess` (`opened`/`missed`/`trying`) and `needs` (`customer_id`, or `mobile` for SBI without a number), shown per bank in Settings → Gmail and Wallet, with "Try again now"
   (`{retry: true}` to `/api/gmail/statements/hints`, which sets `statementRetryAt`). A password is saved for the kind the opened PDF turns out to be, not only the kind the email suggested.
+- Reading statement PDFs (`readRows` in `lib/statementParse.ts`): read both as a table and as plain lines, keeping whichever has running balances that follow (`believable`). Each is tried on the PDF's own pieces and with
+  words/letters joined back into cells (many PDFs place every letter separately); `upright` turns sideways pages. Handles row numbers before the date, "28 Dec" with the
+  year taken from the statement, "450.00 D", "51.00(Dr)", "+ C 8,450.00", newest-first, and months with no transactions (`empty`, shown as "No transactions"). Layouts are in `tests/statement-layouts.test.cjs` (made up): add one there
+  when a bank can't be read, then bump `READER_VERSION` (`lib/gmail.ts`) so statements that failed are opened again. The log line "Statement not readable: bank=… kind=… reason=…" says which (never statement content).
+- The Gmail sync workflow asks for every 15 minutes, but GitHub really runs it every 4 to 7 hours. Anything a person is waiting for must run from their own request (`readInBackground` waits for a check already running).

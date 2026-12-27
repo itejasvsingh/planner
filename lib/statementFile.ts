@@ -1,50 +1,29 @@
 import * as XLSX from 'xlsx';
 import { getDocumentProxy } from 'unpdf';
-import { itemsToRows, linesToRows, summaryFromItems, tableToRows, type PdfItem, type StatementRow } from './statementParse';
+import { readRows, summaryFromItems, upright, tableToRows, type PdfItem, type RawText, type StatementRow } from './statementParse';
 
 export type ReadResult =
-  | { status: 'ok'; rows: StatementRow[]; text?: string }
+  | { status: 'ok'; /** Empty: a statement for a time with no transactions */ rows: StatementRow[]; text?: string }
   | { status: 'password'; incorrect: boolean }
-  | { status: 'unreadable'; message: string; text?: string };
+  | { status: 'unreadable'; message: string; text?: string; /** 'scan': a picture with no text; 'layout': text, but no transactions recognised */ reason?: 'scan' | 'layout'; /** Counts only, for the log: how many lines, with a date, with an amount */ shape?: string };
 
-/** Positioned text of a PDF, plus lines rebuilt from it (same baseline = same line). */
-async function pdfText(data: Uint8Array, password?: string): Promise<{ items: PdfItem[]; lines: string[] }> {
+/** Positioned text of a PDF. */
+async function pdfItems(data: Uint8Array, password?: string): Promise<PdfItem[]> {
   const pdf = await getDocumentProxy(data, password ? { password } : {});
-  const lines: string[] = [];
-  const all: PdfItem[] = [];
+  const items: PdfItem[] = [];
   for (let p = 1; p <= Math.min(pdf.numPages, 60); p++) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    type Item = PdfItem;
-    const items: Item[] = [];
-    for (const it of content.items as { str?: string; transform?: number[]; width?: number }[]) {
-      if (!it.str || !it.transform || !it.str.trim()) continue;
-      items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, page: p });
-    }
-    all.push(...items);
-    items.sort((a, b) => b.y - a.y || a.x - b.x);
-    let row: Item[] = [];
-    const flush = () => {
-      if (!row.length) return;
-      row.sort((a, b) => a.x - b.x);
-      let s = '';
-      let end = -Infinity;
-      for (const it of row) {
-        s += s && it.x - end > 1 ? ' ' : '';
-        s += it.str;
-        end = it.x + it.w;
-      }
-      lines.push(s);
-      row = [];
-    };
-    for (const it of items) {
-      if (row.length && Math.abs(row[0].y - it.y) > 3) flush();
-      row.push(it);
-    }
-    flush();
+    const raw = (content.items as RawText[]).filter((it) => it.str && it.transform && it.str.trim());
+    items.push(...upright(raw, p));
   }
-  return { items: all, lines };
+  return items;
 }
+
+const shapeOf = (items: PdfItem[], lines: string[]) => {
+  const count = (re: RegExp) => lines.filter((l) => re.test(l)).length;
+  return `pieces=${items.length} lines=${lines.length} dated=${count(/\b\d{1,2}[\s/.-](?:\d{1,2}|[A-Za-z]{3,9})\b/)} priced=${count(/\d\.\d{2}\b/)}`;
+};
 
 /** "Opening balance", "Closing balance", "B/F" lines state a balance; they aren't transactions. */
 function withoutBalanceLines(rows: StatementRow[]) {
@@ -65,10 +44,9 @@ export async function isLockedPdf(buf: Buffer): Promise<boolean | null> {
 /** Reads a statement file (PDF, XLSX, XLS, CSV or the HTML-as-.xls some banks send) into transactions. */
 export async function readStatement(buf: Buffer, password?: string): Promise<ReadResult> {
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-') {
-    let lines: string[];
     let items: PdfItem[];
     try {
-      ({ items, lines } = await pdfText(new Uint8Array(buf), password));
+      items = await pdfItems(new Uint8Array(buf), password);
     } catch (e) {
       const err = e as { name?: string; code?: number };
       if (err?.name === 'PasswordException') return { status: 'password', incorrect: err.code === 2 };
@@ -76,15 +54,13 @@ export async function readStatement(buf: Buffer, password?: string): Promise<Rea
     }
     // The summary boxes (total due, minimum, due date) read by position come first, so they're found before stray numbers
     const summary = summaryFromItems(items);
-    const text = (summary ? `${summary}\n` : '') + lines.join('\n');
+    const read = readRows(items);
+    const text = (summary ? `${summary}\n` : '') + read.lines.join('\n');
     if (text.replace(/\s/g, '').length < 40) {
-      return { status: 'unreadable', message: 'This PDF looks like a scanned image. Download the statement as Excel or CSV from your bank instead.' };
+      return { status: 'unreadable', reason: 'scan', message: 'This PDF looks like a scanned image. Download the statement as Excel or CSV from your bank instead.' };
     }
-    // Table reading handles cells that wrap; plain lines suit simple layouts. Keep whichever finds more.
-    const fromTable = itemsToRows(items);
-    const fromLines = linesToRows(lines);
-    const rows = withoutBalanceLines(fromTable.length >= fromLines.length ? fromTable : fromLines);
-    return rows.length ? { status: 'ok', rows, text } : { status: 'unreadable', message: 'No transactions found in this PDF.', text };
+    const rows = withoutBalanceLines(read.rows);
+    return rows.length || read.empty ? { status: 'ok', rows, text } : { status: 'unreadable', reason: 'layout', shape: shapeOf(items, read.lines), message: 'No transactions found in this PDF.', text };
   }
 
   let wb: XLSX.WorkBook;

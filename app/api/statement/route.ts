@@ -53,6 +53,7 @@ export async function POST(req: Request) {
     if (result.status === 'unreadable') {
       return NextResponse.json({ status: 'error', message: result.message }, { status: 422, headers });
     }
+    if (!result.rows.length) return NextResponse.json({ status: 'error', message: 'There are no transactions in this statement.' }, { status: 422, headers });
     const rows = result.rows.map(r => {
       const merchant = cleanNarration(r.description);
       return { ...r, merchant, category: guessCategory(`${merchant} ${r.description}`, r.type) };

@@ -59,10 +59,10 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
 
   const read = useMemo(() => lists?.read || [], [lists]);
   const summaries = useMemo(
-    () => read.filter(r => r.state === 'ok').map(r => ({ rec: r, sum: summarizeStatement(items, r, previousStatement(read, r)) })),
+    () => read.filter(r => r.state === 'ok' && r.rows !== 0).map(r => ({ rec: r, sum: summarizeStatement(items, r, previousStatement(read, r)) })),
     [read, items],
   );
-  const unreadable = read.filter(r => r.state === 'unreadable');
+  const unreadable = read.filter(r => r.state === 'unreadable' || r.rows === 0);
   const cardFor = (r: StatementRecord) => cards.find(k => k.issuer === r.bankId && (!r.last4 || k.last4 === r.last4) && !k.closed);
 
   const remind = async (card: CardSummary) => {
@@ -212,7 +212,11 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
             <View style={[styles.icon, { backgroundColor: c.backgroundMuted }]}><FileText color={c.textSecondary} size={16} /></View>
             <View style={{ flex: 1 }}>
               <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{r.bankName}{r.last4 ? ` ••${r.last4}` : ''}</Text>
-              <Text style={{ color: c.expense, fontSize: 12 }}>Opened, but couldn’t read this statement’s layout yet</Text>
+              <Text style={{ color: r.state === 'ok' ? c.textTertiary : c.expense, fontSize: 12, lineHeight: 17 }}>
+                {r.state === 'ok' ? `No transactions · ${shortDay(new Date(r.at + 19800000).toISOString().slice(0, 10))}`
+                  : r.reason === 'scan' ? 'This PDF is a picture with no text to read. Download the CSV or Excel from your bank and import it.'
+                    : 'Opened, but couldn’t read this statement’s layout yet'}
+              </Text>
             </View>
           </View>
         ))}
