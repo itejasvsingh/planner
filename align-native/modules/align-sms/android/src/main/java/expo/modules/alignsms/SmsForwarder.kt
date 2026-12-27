@@ -5,6 +5,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /** Shared by the background receiver and the JS module: config, filtering, upload and an offline retry queue. */
 internal object SmsForwarder {
@@ -12,48 +17,56 @@ internal object SmsForwarder {
   private const val KEY_URL = "endpoint"
   private const val KEY_TOKEN = "token"
   private const val KEY_PENDING = "pending"
-  private const val MAX_PENDING = 50
+  private const val MAX_PENDING = 200
 
   // ── Filtering ────────────────────────────────────────────────────────────────
 
-  // "Rs 500", "Rs.500", "Rs:500", "INR:500", "₹500" — must be followed by digits
-  private val amount = Regex("(rs\\.?|inr|₹)[.:\\s]*[\\d,]+", RegexOption.IGNORE_CASE)
+  // A coarse sieve only: it keeps codes, reminders and ordinary texts on the phone. What counts as a payment is
+  // decided on the server (lib/smsParse.ts), which can be corrected without a new APK. tests/bank-formats.test.cjs
+  // reads these rules from this file and checks that every bank's wording gets through.
 
-  // Financial verbs specific to actual bank/card money movement.
-  // Deliberately excludes generic "sent", "received", "transaction" which appear in social/order/promo texts.
+  // "Never share your OTP" at the end of a real alert is advice, not a code
+  private val otpWarning = Regex(
+    "\\b(never|do not|don'?t)\\s+(ever\\s+)?(share|disclose|reveal)\\b[^.!]*|\\bnever\\s+asks?\\b[^.!]*",
+    RegexOption.IGNORE_CASE
+  )
+
+  // Codes always stay on the phone
+  private val otp = Regex(
+    "\\b(otp\\d*|one.time.pass\\w*|verification code|is your .{0,20}(code|pin|password))\\b",
+    RegexOption.IGNORE_CASE
+  )
+
+  // "Rs 500", "Rs.500", "Rs:500", "Rs..50", "INR -500", "₹500": must be followed by digits
+  private val amount = Regex("(rs|inr|₹)[-.:\\s]*(inr|rs)?[-.:\\s]*\\d", RegexOption.IGNORE_CASE)
+
+  // SBI and others leave the currency out: "debited by 86.0", "debited with 50.00"
+  private val bareAmount = Regex("\\b(debited|credited)\\s+(by|with|for)\\s+\\d", RegexOption.IGNORE_CASE)
+
+  // Money movement a bank states outright
   private val verb = Regex(
-    "\\b(debited|credited|withdrawn|deducted|transferred|charged|spent|deposited)\\b",
+    "(debited|credited)\\b|\\b(withdrawn|deducted|transferred|charged|spent|deposited|refunded)\\b",
     RegexOption.IGNORE_CASE
   )
 
-  // "paid" is common in non-bank messages, so only allow it when paired with a bank/UPI keyword
-  private val paidVerb = Regex("\\bpaid\\b", RegexOption.IGNORE_CASE)
+  // Words shops use too ("Sent Rs.51 from …", "Acct XX Dr. INR 260"): only next to a bank or UPI word
+  private val weakVerb = Regex(
+    "\\b(sent|received|paid|used|payment|transaction|txn|purchase|debit|credit|dr|cr|refund|reversed|booking|up for|groceries)\\b",
+    RegexOption.IGNORE_CASE
+  )
 
-  // UPI/IMPS/NEFT/account/card keywords that reliably indicate a real bank message
   private val txnKeyword = Regex(
-    "\\b(upi|imps|neft|rtgs|a/?c|acct|account|card|txn|ref\\s*no|mandate|emi|ecs|chq|cheque|atm|pos)\\b",
+    "\\b(upi|imps|neft|rtgs|a/?c|acct?|account|(credit)?card|wallet|apay|rrn|utr|ref\\s*no|refno|mandate|emi|ecs|n?ach|chq|cheque|atm|pos)\\b|\\bx{2,}\\d{3,4}\\b",
     RegexOption.IGNORE_CASE
   )
 
-  // OTP / verification / failed-txn messages — always exclude these even if they contain amounts
-  private val otpOrFailed = Regex(
-    "\\b(otp|one.time.pass|verification code|is your .{0,20}(code|pin|password)|declined|failed|unsuccessful|could not be processed|insufficient (bal|balance|funds))\\b",
+  // Reminders, requests and failed payments, unless the message also states that money moved
+  private val notDone = Regex(
+    "\\b(ignore if (already )?paid|overdue|(min(imum)?|total|amount)\\s*(amount\\s*)?due|please\\s+pay|pay\\s+now|collect\\s+request|requesting\\s+money|has requested|declined|failed|unsuccessful|insufficient)\\b",
     RegexOption.IGNORE_CASE
   )
 
-  // Bill due / overdue reminders / upcoming auto-debit / collect requests — not completed transactions
-  private val dueOrReminder = Regex(
-    "\\b(ignore if (already )?paid|disregard if paid|has an overdue|min(imum)?\\s*due|total\\s*due|amount\\s*due|pay\\s+(the\\s+)?(min|total|amount|now)|please\\s+pay|will\\s+be\\s+debited|auto-?debit\\s+(on|scheduled)|collect\\s+request|requesting\\s+money)\\b",
-    RegexOption.IGNORE_CASE
-  )
-
-  // Promotional / marketing phrases that signal a non-transactional message
-  private val promo = Regex(
-    "\\b(offer|cashback|reward|discount|win|congratulations|lucky|voucher|click|visit|shop now|limited time|exclusive|pre-?approved|apply now|avail now|loan up to)\\b",
-    RegexOption.IGNORE_CASE
-  )
-
-  // Balance-only messages ("Avl Bal: Rs 12,345.67", "Available Balance Rs 5,000") are captured for balance updates
+  // Balance-only messages ("Avl Bal: Rs 12,345.67") are sent for balance updates
   private val balance = Regex(
     "\\b(avl\\.?\\s*bal|avail\\.?\\s*bal|available\\s+balance|closing\\s+bal|a/?c\\s+bal)\\b",
     RegexOption.IGNORE_CASE
@@ -96,29 +109,15 @@ internal object SmsForwarder {
     return core.length in 3..8 && core.all { it.isLetterOrDigit() }
   }
 
-  /**
-   * Cheap on-device pre-filter. The server does the final AI-based parse.
-   *
-   * Pass conditions (any one):
-   *  1. amount + strong financial verb (debited/credited/withdrawn/deducted/charged/spent/…)
-   *  2. amount + "paid" + transaction keyword (UPI/IMPS/A/C/Card/…)
-   *  3. amount + explicit available-balance keyword (for balance updates)
-   *
-   * Fail conditions (checked first):
-   *  - OTP / verification / failed-txn language → always reject
-   *  - No currency amount → reject
-   *  - Promo/marketing language without a strong financial verb → reject
-   */
+  /** Cheap on-device sieve (see the rules above). [text] may use styled Unicode letters, as SBI Card does. */
   fun looksLikeTransaction(text: String): Boolean {
-    if (otpOrFailed.containsMatchIn(text)) return false
-    if (dueOrReminder.containsMatchIn(text)) return false
-    if (!amount.containsMatchIn(text)) return false
-    val isPromo = promo.containsMatchIn(text)
-    if (balance.containsMatchIn(text)) return !isPromo
-    val hasStrongVerb = verb.containsMatchIn(text)
-    if (hasStrongVerb) return !isPromo || txnKeyword.containsMatchIn(text)
-    if (paidVerb.containsMatchIn(text) && txnKeyword.containsMatchIn(text)) return !isPromo
-    return false
+    val t = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(otpWarning, " ")
+    if (otp.containsMatchIn(t)) return false
+    if (!amount.containsMatchIn(t) && !bareAmount.containsMatchIn(t)) return false
+    if (verb.containsMatchIn(t)) return true
+    if (notDone.containsMatchIn(t)) return false
+    if (balance.containsMatchIn(t)) return true
+    return weakVerb.containsMatchIn(t) && txnKeyword.containsMatchIn(t)
   }
 
   // ── Config ───────────────────────────────────────────────────────────────────
@@ -137,8 +136,15 @@ internal object SmsForwarder {
 
   // ── Upload / queue ───────────────────────────────────────────────────────────
 
+  private fun iso(ms: Long): String =
+    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
+
+  /** One SMS as it's sent and queued: when it came and from which bank id, so a late upload keeps its real day. */
+  fun message(text: String, sender: String, at: Long): JSONObject =
+    JSONObject().put("text", text).put("sender", sender.take(20)).put("date", iso(at))
+
   /** POSTs one message; returns true on any 2xx. */
-  fun upload(context: Context, text: String): Boolean {
+  fun upload(context: Context, message: JSONObject): Boolean {
     val p = prefs(context)
     val endpoint = p.getString(KEY_URL, null) ?: return false
     val token = p.getString(KEY_TOKEN, null) ?: return false
@@ -151,7 +157,7 @@ internal object SmsForwarder {
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
       }
-      val body = JSONObject().put("token", token).put("text", text).toString()
+      val body = JSONObject(message.toString()).put("token", token).toString()
       conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
       conn.responseCode in 200..299
     } catch (e: Exception) {
@@ -162,10 +168,10 @@ internal object SmsForwarder {
   }
 
   @Synchronized
-  fun queue(context: Context, text: String) {
+  fun queue(context: Context, message: JSONObject) {
     val p = prefs(context)
     val arr = JSONArray(p.getString(KEY_PENDING, "[]"))
-    arr.put(text)
+    arr.put(message)
     while (arr.length() > MAX_PENDING) arr.remove(0)
     p.edit().putString(KEY_PENDING, arr.toString()).apply()
   }
@@ -178,8 +184,9 @@ internal object SmsForwarder {
     val stillPending = JSONArray()
     var sent = 0
     for (i in 0 until arr.length()) {
-      val text = arr.getString(i)
-      if (upload(context, text)) sent++ else stillPending.put(text)
+      // Queued by an older version: just the text
+      val message = arr.optJSONObject(i) ?: JSONObject().put("text", arr.getString(i))
+      if (upload(context, message)) sent++ else stillPending.put(message)
     }
     p.edit().putString(KEY_PENDING, stillPending.toString()).apply()
     return sent

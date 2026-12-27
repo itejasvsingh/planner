@@ -14,20 +14,20 @@ class SmsReceiver : BroadcastReceiver() {
 
     // A long SMS arrives as several parts; join them per sender and filter by bank sender ID first
     val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
-    val texts = parts.groupBy { it.displayOriginatingAddress ?: "" }
+    val messages = parts.groupBy { it.displayOriginatingAddress ?: "" }
       .filterKeys { SmsForwarder.looksLikeBankSender(it) }
-      .values
-      .map { group -> group.joinToString("") { it.displayMessageBody ?: "" } }
-      .filter { SmsForwarder.looksLikeTransaction(it) }
-    if (texts.isEmpty()) return
+      .mapValues { (_, group) -> group.joinToString("") { it.displayMessageBody ?: "" } }
+      .filterValues { SmsForwarder.looksLikeTransaction(it) }
+      .map { (sender, text) -> SmsForwarder.message(text, sender, System.currentTimeMillis()) }
+    if (messages.isEmpty()) return
 
     val pending = goAsync()
     thread {
       try {
         val app = context.applicationContext
         SmsForwarder.flushPending(app)
-        for (text in texts) {
-          if (!SmsForwarder.upload(app, text)) SmsForwarder.queue(app, text)
+        for (message in messages) {
+          if (!SmsForwarder.upload(app, message)) SmsForwarder.queue(app, message)
         }
       } finally {
         pending.finish()

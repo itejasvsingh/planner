@@ -75,7 +75,7 @@ export async function enableAndroidAutoImport(phone: string, days = 30): Promise
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // the SMS's own time, so older messages get their real date and time
-        body: JSON.stringify({ token, text: m.text, date: m.date ? new Date(m.date).toISOString() : undefined }),
+        body: JSON.stringify({ token, text: m.text, sender: m.sender, date: m.date ? new Date(m.date).toISOString() : undefined }),
       });
       const data = await r.json().catch(() => ({}));
       if (data.status === 'added') imported++;
