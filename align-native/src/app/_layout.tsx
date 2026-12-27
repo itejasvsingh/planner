@@ -1,6 +1,7 @@
 import { ReducedMotionConfig, ReduceMotion } from 'react-native-reanimated';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { FONT_ASSETS } from '@/lib/app-fonts';
 import { useEffect, useState } from 'react';
@@ -103,6 +104,8 @@ function RootNav() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      {/* Clock and battery icons follow the in-app theme, not just the phone's */}
+      <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       <ReducedMotionConfig mode={ReduceMotion.System} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />

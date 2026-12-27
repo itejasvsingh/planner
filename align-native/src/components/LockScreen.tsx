@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, TouchableOpacity, Animated, StyleSheet } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { Text, TextInput } from '@/components/ui/text';
 import {
     checkBiometricAvailability,
@@ -223,6 +224,8 @@ export default function LockScreen({
 
     return (
         <View style={styles.container}>
+            {/* Always dark, whatever the theme */}
+            <StatusBar style="light" />
             {onCancel && stage !== 'locked' && (
                 <TouchableOpacity onPress={onCancel} style={styles.cancelBtnTop}>
                     <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>← Back</Text>

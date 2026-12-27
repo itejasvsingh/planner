@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 import * as Updates from 'expo-updates';
+import { StatusBar } from 'expo-status-bar';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Colors, Radius } from '@/constants/theme';
@@ -33,6 +34,7 @@ export default function AppLoading({ scheme, waitingFor }: { scheme: 'light' | '
   const glow = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
   return (
     <View style={[styles.wrap, { backgroundColor: c.background }]} accessibilityRole="progressbar" accessibilityLabel={`Align is starting. ${waitingFor}`}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Animated.View style={[styles.mark, { backgroundColor: c.accentFill, transform: [{ scale }], opacity: glow }]}>
         <Text style={{ color: c.onAccent, fontSize: 38, fontWeight: '800', letterSpacing: -1 }}>A</Text>
       </Animated.View>
