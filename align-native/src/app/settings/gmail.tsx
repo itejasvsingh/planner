@@ -148,35 +148,23 @@ export default function GmailScreen() {
     }
   };
 
-async function onSaveHints() {
-  setSavingHints(true);
-  try {
-    const res = await gmailSaveStatementHints({
-      fullName: hintName || null,
-      dob: hintDob || null,
-      pan: hintPan || null,
-    });
-    setHintStatus(res);
-    setHintName('');
-    setHintDob('');
-    setHintPan('');
-  } finally {
-    setSavingHints(false);
-  }
-}
-
-async function onClearHints() {
-  setSavingHints(true);
-  try {
-    const res = await gmailClearStatementHints();
-    setHintStatus(res);
-    setHintName('');
-    setHintDob('');
-    setHintPan('');
-  } finally {
-    setSavingHints(false);
-  }
-}
+  const updateHints = async (save: () => Promise<StatementHintStatus>, done: string) => {
+    setSavingHints(true);
+    try {
+      setHintStatus(await save());
+      setHintName('');
+      setHintDob('');
+      setHintPan('');
+      setNote({ ok: true, text: done });
+    } catch (e) {
+      setNote({ ok: false, text: (e as Error).message });
+    } finally {
+      setSavingHints(false);
+    }
+  };
+  const onSaveHints = () =>
+    updateHints(() => gmailSaveStatementHints({ fullName: hintName || null, dob: hintDob || null, pan: hintPan || null }), 'Statement hints saved.');
+  const onClearHints = () => updateHints(gmailClearStatementHints, 'Statement hints removed.');
 
   const connected = status?.connected ? status : null;
 
@@ -235,51 +223,57 @@ async function onClearHints() {
         )}
       </View>
 
-  {hintStatus?.hasHints || hintStatus ? (
-    <View style={styles.card}>
-      <Text style={styles.title}>Statement password hints</Text>
-      <Text style={styles.sub}>
-        {hintStatus?.hasHints
-          ? `Saved (${[
-              hintStatus.fields.fullName && 'Name',
-              hintStatus.fields.dob && 'DOB',
-              hintStatus.fields.pan && 'PAN',
-            ]
-              .filter(Boolean)
-              .join(', ')})`
-          : 'Optional sealed details used only on locked PDFs before manual entry.'}
-      </Text>
-      <TextInput
-        onChangeText={setHintName}
-        placeholder="Full name on statements"
-        style={styles.input}
-        value={hintName}
-      />
-      <TextInput
-        onChangeText={setHintDob}
-        placeholder="DOB (DD/MM/YYYY or YYYY-MM-DD)"
-        style={styles.input}
-        value={hintDob}
-      />
-      <TextInput
-        autoCapitalize="characters"
-        onChangeText={setHintPan}
-        placeholder="PAN (optional)"
-        style={styles.input}
-        value={hintPan}
-      />
-      <View style={styles.actions}>
-        <Pressable disabled={savingHints} onPress={() => onSaveHints()}>
-          <Text>{savingHints ? 'Saving...' : 'Save hints'}</Text>
-        </Pressable>
-        {hintStatus?.hasHints ? (
-          <Pressable disabled={savingHints} onPress={() => onClearHints()}>
-            <Text>Clear</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
-  ) : null}
+      {connected && hintStatus ? (
+        <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+          <Text style={[styles.title, { color: c.text }]}>Statement password hints</Text>
+          <Text style={[styles.sub, { color: c.textSecondary }]}>
+            {hintStatus.hasHints
+              ? `Saved (${[
+                  hintStatus.fields.fullName && 'Name',
+                  hintStatus.fields.dob && 'DOB',
+                  hintStatus.fields.pan && 'PAN',
+                ]
+                  .filter(Boolean)
+                  .join(', ')})`
+              : 'Optional sealed details used only on locked PDFs before manual entry.'}
+          </Text>
+          <TextInput
+            accessibilityLabel="Full name on statements"
+            onChangeText={setHintName}
+            placeholder="Full name on statements"
+            placeholderTextColor={c.textTertiary}
+            style={[styles.input, { color: c.text, borderColor: c.border }]}
+            value={hintName}
+          />
+          <TextInput
+            accessibilityLabel="Date of birth"
+            onChangeText={setHintDob}
+            placeholder="DOB (DD/MM/YYYY or YYYY-MM-DD)"
+            placeholderTextColor={c.textTertiary}
+            style={[styles.input, { color: c.text, borderColor: c.border }]}
+            value={hintDob}
+          />
+          <TextInput
+            accessibilityLabel="PAN"
+            autoCapitalize="characters"
+            onChangeText={setHintPan}
+            placeholder="PAN (optional)"
+            placeholderTextColor={c.textTertiary}
+            style={[styles.input, { color: c.text, borderColor: c.border }]}
+            value={hintPan}
+          />
+          <View style={styles.actions}>
+            <Pressable accessibilityRole="button" disabled={savingHints} onPress={() => void onSaveHints()} style={[styles.btn, { backgroundColor: c.accentFill }]}>
+              <Text style={{ color: c.onAccent, fontWeight: '700' }}>{savingHints ? 'Saving…' : 'Save hints'}</Text>
+            </Pressable>
+            {hintStatus.hasHints ? (
+              <Pressable accessibilityRole="button" disabled={savingHints} onPress={() => void onClearHints()} style={styles.btn}>
+                <Text style={{ color: c.textSecondary, fontWeight: '600' }}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
 
       <View style={styles.links}>
         <Pressable onPress={() => router.push('/settings/email')}>

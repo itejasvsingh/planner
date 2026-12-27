@@ -109,7 +109,6 @@ export async function POST(req: Request) {
   const pinSnap = await db.collection('pin_logins').doc(canonicalPhone).get();
   const stored = pinSnap.exists ? String(pinSnap.data()?.pinHash || '') : '';
   if (!stored || !verifyPinHash(pin, stored)) {
-    console.error('DEBUG pin auth fail:', { canonicalPhone, pin, stored: stored?.slice(0, 20), identifier });
     return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
   }
 

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldPath } from 'firebase-admin/firestore';
-import { requestUser } from 'lib/requestUser';
-import { db, FieldValue } from 'lib/firebase';
-import { open, seal } from 'lib/secretBox';
+import { requestUser } from '../../../../../lib/requestUser';
+import { db, FieldValue } from '../../../../../lib/firebase';
+import { open, seal } from '../../../../../lib/secretBox';
 
 type HintKey = 'fullName' | 'dob' | 'pan';
 type HintsPayload = {
@@ -114,11 +114,15 @@ export async function POST(req: NextRequest) {
   const ref = db.collection('gmail_links').doc(user.phone);
 
   try {
+    // Never create the link document here: its existence means Gmail is connected
+    const snap = await ref.get();
+    if (!snap.exists) return NextResponse.json({ error: 'Connect Gmail first.' }, { status: 409 });
+
     if (body.clear) {
       await ref.set({ statementHints: FieldValue.delete() }, { merge: true });
       await cleanupDottedLegacyFields(ref);
-      const snap = await ref.get();
-      return NextResponse.json({ ok: true, ...formatStatus(snap.data()) });
+      const cleared = await ref.get();
+      return NextResponse.json({ ok: true, ...formatStatus(cleared.data()) });
     }
 
     const fullName = normalizeField(body.fullName, 120);
@@ -129,7 +133,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Enter at least one hint to save.' }, { status: 400 });
     }
 
-    const snap = await ref.get();
     const existing = (snap.data()?.statementHints || {}) as Partial<Record<HintKey, string>>;
     const nextHints: Partial<Record<HintKey, string>> = { ...existing };
 
