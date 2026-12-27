@@ -14,7 +14,7 @@ export const BANKS: Bank[] = [
   { id: 'sbicard', name: 'SBI Card', senders: ['sbicard.com'] },
   { id: 'axis', name: 'Axis Bank', senders: ['axisbank.com', 'axisbank.bank.in', 'axis.bank.in'] },
   { id: 'kotak', name: 'Kotak Mahindra Bank', senders: ['kotak.com', 'kotak.bank.in'] },
-  { id: 'yes', name: 'YES Bank', senders: ['yesbank.in', 'yesbank.bank.in'] },
+  { id: 'yes', name: 'YES Bank', senders: ['yesbank.in', 'yesbank.bank.in', 'yes.bank.in'] },
   { id: 'idfc', name: 'IDFC FIRST Bank', senders: ['idfcfirstbank.com', 'idfcfirst.bank.in'] },
   { id: 'indusind', name: 'IndusInd Bank', senders: ['indusind.com', 'indusind.bank.in'] },
   { id: 'au', name: 'AU Small Finance Bank', senders: ['aubank.in', 'au.bank.in'] },
@@ -50,6 +50,9 @@ export function bankFromSender(from: string): Bank | null {
   const listed = BANKS.find((b) => b.id !== 'otherbankin' && b.senders.some((s) => f === s || f.endsWith(`@${s}`) || f.endsWith(`.${s}`)));
   if (listed) return listed;
   const m = f.match(/(?:@|\.)([a-z0-9-]+)\.bank\.in$/);
+  // "alerts@hsbc.bank.in": a listed bank at its new address
+  const moved = m && BANKS.find((b) => b.id === m[1].replace(/-?bank$/, ''));
+  if (moved) return moved;
   return m ? { id: `in_${m[1]}`, name: bankInName(m[1]), senders: [`${m[1]}.bank.in`] } : null;
 }
 

@@ -1,4 +1,4 @@
-import { cleanMerchant, guessCategory, parseDate, parseTime, isAd, readTransactionSms, type ParsedTransaction } from './smsParse';
+import { alertKind, cleanMerchant, guessCategory, parseDate, parseTime, isAd, readTransactionSms, type ParsedTransaction } from './smsParse';
 
 /**
  * Reads bank and card alert emails from any bank. They state the transaction in a sentence ("₹20 debited
@@ -8,14 +8,15 @@ import { cleanMerchant, guessCategory, parseDate, parseTime, isAd, readTransacti
  */
 
 const AMOUNT = /(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?|[\d,]+(?:\.\d{1,2})?\s*(?:rs\.?|inr|₹)|\b(?:debited|credited)\s+(?:by|with|for)\s+[\d,]+(?:\.\d{1,2})?/i;
-const MONEY_WORD = /debit|credit|spent|paid|sent|received|withdrawn|deducted|purchase|transaction|used for|thank you for using/i;
+const MONEY_WORD = /debit|credit|spent|paid|sent|transferred|refund|reversal|added|received|withdrawn|deducted|purchase|transaction|used for|you(?:'ve| have) made|thank you for using/i;
 // Sentences that are never part of the transaction itself.
 const NOISE = /\botp\b|one[- ]time password|\boffer\b|\bget (?:rs|inr|₹|flat|up ?to)|\bcashback on\b|limited period|\bvoucher\b|\bcoupon\b|pre-?approved|\bis due\b|due date|\bminimum (?:amount )?due\b|do not reply|unsubscribe|disclaimer|this is a system generated/i;
 // "A/c no. XX1234" and "Rs. 250" are not sentence ends.
 const NOT_AN_END = /(?:\bno|\brs|\bnos|\ba\/c|\bac|\bvs|\bdt|\bref)\.$/i;
 
 function sentences(text: string): string[] {
-  const parts = text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z0-9*])/);
+  // The subject is a sentence of its own ("A charge on your card without OTP" says nothing about the one below it)
+  const parts = text.trim().replace(/([^.!?\s])\s*\n/, '$1. ').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z0-9*])/);
   const out: string[] = [];
   for (const p of parts) {
     if (out.length && NOT_AN_END.test(out[out.length - 1])) out[out.length - 1] += ` ${p}`;
@@ -54,7 +55,7 @@ const ROWS: [keyof Fields, RegExp][] = [
 export function alertFields(text: string): Fields {
   const f: Fields = {};
   for (const raw of text.split('\n')) {
-    const line = raw.replace(/\s+/g, ' ').trim();
+    const line = raw.replace(/\s+/g, ' ').trim().replace(/^[a-z]\.\s+/, ''); // "b. Sender: …"
     if (!line || line.length > 120) continue;
     for (const [key, re] of ROWS) {
       if (f[key] !== undefined) continue;
@@ -77,7 +78,7 @@ export function alertFields(text: string): Fields {
         const r = value.match(/\b([A-Za-z0-9]*\d[A-Za-z0-9]{5,})\b/);
         if (r) f.ref = r[1];
       } else if (!/^(?:your|my|the|a\/c|ac\b|account|xx|\*|\d)/i.test(value)) {
-        f[key] = value.slice(0, 60);
+        f[key] = value.replace(/\s*\((?:vpa|upi)\b.*$/i, '').slice(0, 60);
       }
       break;
     }
@@ -105,7 +106,7 @@ function direction(text: string): 'expense' | 'income' | null {
   return 'income';
 }
 
-const GENERIC_NAME = /^(?:card \/ upi payment|money received)$/i;
+const GENERIC_NAME = /^(?:card \/ upi payment|money received|refund)$/i;
 
 /**
  * The transaction in a bank or card alert email, from any bank, or null. The sentence reader runs first; the
@@ -130,6 +131,11 @@ export function readBankEmail(text: string): ParsedTransaction | null {
   const window = alertWindow(text);
   const fromSentence = window ? readTransactionSms(window) : null;
   const fields = alertFields(text);
+  // Understood, and not a payment of yours (the rows would repeat the same amount)
+  if (window && alertKind(window)) return null;
+  // Axis and others send the same table again when a card spend is undone
+  const status = text.match(/\btransaction\s+status\s*:?\s*(\w+)/i)?.[1] || '';
+  if (/^(?:declin|fail|unsuccess|pend|reject)/i.test(status)) return null;
 
   let type = fromSentence?.type ?? null;
   let amount = fromSentence?.amount ?? null;
@@ -137,14 +143,17 @@ export function readBankEmail(text: string): ParsedTransaction | null {
     // Rows only: needs an amount, a direction and something that ties it to a payment.
     if (NOT_A_TRANSACTION.test(subject) || NOT_A_TRANSACTION.test(text.slice(0, 600))) return null;
     if (!fields.amount || !(fields.ref || fields.payee || fields.payer)) return null;
-    type = direction(text);
+    // A card's table of amount and merchant is a spend
+    type = direction(text) || (fields.payee && /credit\s*card/i.test(text) ? 'expense' : null);
     amount = fields.amount;
     if (!type) return null;
   }
 
+  if (/^revers/i.test(status)) type = 'income';
+
   const named = type === 'expense' ? fields.payee : fields.payer;
   let merchant = fromSentence?.merchant || '';
-  if ((!merchant || GENERIC_NAME.test(merchant)) && named) merchant = cleanMerchant(named);
+  if ((!merchant || GENERIC_NAME.test(merchant)) && (named || fields.payee)) merchant = cleanMerchant(named || fields.payee!);
   if (!merchant) merchant = type === 'expense' ? 'Card / UPI payment' : 'Money received';
 
   return {
@@ -233,8 +242,12 @@ function billTable(flat: string): { totalDue: number | null; minDue: number | nu
   return null;
 }
 
-/** A card company confirming it received your bill payment. */
+/** A card company confirming it received your bill payment ("payment … successful at SHOP using your card" isn't one). */
 export function isCardPaymentReceived(text: string) {
-  return /\b(?:payment|amount)\b[^.\n]{0,60}\b(?:received|credited|successful|has been posted)\b|\breceived (?:a |your |the )?payment\b|thank you for (?:your |the )?payment/i.test(text)
-    && /\bcard\b/i.test(text);
+  return sentences(text).some((s) => alertKind(s) === 'card_payment');
+}
+
+/** A spend in another currency: the email doesn't say what it cost in rupees, so it can't be recorded. */
+export function isForeignSpend(text: string) {
+  return sentences(text).some((s) => alertKind(s) === 'foreign');
 }

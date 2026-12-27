@@ -16,6 +16,8 @@ type HintsPayload = {
   dob?: string | null;
   pan?: string | null;
   clear?: boolean;
+  /** Try the locked statements again with the details already saved */
+  retry?: boolean;
 };
 
 function normalizeField(val: unknown, maxLen: number): string | null {
@@ -129,6 +131,13 @@ export async function POST(req: NextRequest) {
       await cleanupDottedLegacyFields(ref);
       const cleared = await ref.get();
       return NextResponse.json({ ok: true, ...formatStatus(cleared.data()) });
+    }
+
+    if (body.retry) {
+      await retryLockedStatements(user.phone);
+      const started = Date.now();
+      after(() => readInBackground(user.phone, started));
+      return NextResponse.json({ ok: true, ...formatStatus(snap.data()) });
     }
 
     const fullName = normalizeField(body.fullName, 120);

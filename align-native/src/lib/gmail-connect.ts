@@ -112,9 +112,11 @@ export type StatementKind = 'account' | 'card';
 export type StatementGroup = {
   bankId: string; bankName: string; kind: StatementKind; count: number; latest: number;
   locked: boolean | null; hasPassword: boolean; wrongPassword: boolean; selected: boolean; /** The saved password opened a statement */ verified?: boolean; /** The latest one opened but couldn't be read */ unreadable?: boolean;
+  /** Passwords made from your saved details: one opened it, none did, or they're being tried (null: not tried) */ guess?: 'opened' | 'missed' | 'trying' | null;
+  /** What this bank usually uses, when Align can't make it */ needs?: 'customer_id' | 'mobile' | null;
 };
 import type { StatementRecord } from '@/lib/statement-summary';
-export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[]; /** Generator tracking metadata from the last Gmail sync */ statementGeneratorLast?: { used: boolean; triedCount: number; result: 'unlocked' | 'missed' | 'not_needed'; at?: number; };
+export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** Details to make passwords from are saved */ hasHints?: boolean; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[]; /** Generator tracking metadata from the last Gmail sync */ statementGeneratorLast?: { used: boolean; triedCount: number; result: 'unlocked' | 'missed' | 'not_needed'; at?: number; };
   /** When Gmail was last searched for statements */ searchedAt?: number | null;
   /** Statements Align opened in the window */ read?: StatementRecord[];
 };
@@ -171,6 +173,10 @@ export const gmailSaveStatementHints = (payload: StatementHintInput) =>
     method: 'POST',
     body: JSON.stringify(payload),
   });
+
+/** Tries every locked statement again with the details already saved. */
+export const gmailRetryStatements = () =>
+  call<StatementHintStatus>('/api/gmail/statements/hints', { method: 'POST', body: JSON.stringify({ retry: true }) });
 
 export const gmailClearStatementHints = () =>
   gmailSaveStatementHints({ clear: true });

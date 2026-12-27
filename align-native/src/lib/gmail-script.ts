@@ -9,7 +9,7 @@ export const BANK_DOMAINS = [
   'slice.bank.in', 'sliceit.com', 'hdfcbank.net', 'hdfcbank.com', 'hdfcbank.bank.in', 'hdfc.bank.in',
   'icicibank.com', 'icicibank.bank.in', 'icici.bank.in', 'sbi.co.in', 'sbi.bank.in', 'sbicard.com',
   'axisbank.com', 'axisbank.bank.in', 'axis.bank.in', 'kotak.com', 'kotak.bank.in', 'yesbank.in',
-  'yesbank.bank.in', 'idfcfirstbank.com', 'idfcfirst.bank.in', 'indusind.com', 'indusind.bank.in',
+  'yesbank.bank.in', 'yes.bank.in', 'idfcfirstbank.com', 'idfcfirst.bank.in', 'indusind.com', 'indusind.bank.in',
   'aubank.in', 'au.bank.in', 'federalbank.co.in', 'federalbank.bank.in', 'bankofbaroda.co.in',
   'bobcard.co.in', 'bankofbaroda.bank.in', 'pnb.co.in', 'pnb.bank.in', 'canarabank.com',
   'canarabank.bank.in', 'unionbankofindia.co.in', 'unionbankofindia.bank.in', 'bankofindia.co.in',

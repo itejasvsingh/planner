@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   // Passwords saved but not yet proven are tried in the background; the list shows the result on its next refresh
   const unproven = Object.values((link.statementPasswords || {}) as Record<string, { verified?: boolean }>).some((p) => p && !p.verified);
   if (unproven) after(() => verifySavedPasswords(user.phone).then(() => undefined).catch(() => undefined));
-  return NextResponse.json({ ...statementGroups(link), searched: Array.isArray(link.statementIndex), searchedAt: link.statementIndexAt || null, read });
+  return NextResponse.json({ ...statementGroups(link, !user.phone.startsWith('910')), searched: Array.isArray(link.statementIndex), searchedAt: link.statementIndexAt || null, read });
 }
 
 /** Body: { bank, kind: 'account' | 'card', password: string | null }. Saves the PDF password (sealed), or removes it. */

@@ -201,3 +201,13 @@
   (`SPENDING`), and added up in code; the answer isn't kept as `lastBotMessage`. Bot actions on an item go through `ownItem` (session and button ids aren't trusted). `tests/emulator/bot.test.cjs` checks the prompts.
 - Daily summary times: `runDueSummaries` runs from `/api/gmail/sync-all` every 15 minutes and sends within 2 hours after the time chosen, once a day (`lastDailySummaryDate` is claimed before sending); the 10 pm cron stays as a backup
   and for card reminders. WhatsApp only delivers these within 24 h of the person messaging Align.
+- Reading bank messages (`lib/smsParse.ts`, rules only; emails go through it via `lib/emailAlert.ts`): tidy the text (NFKC, "Rs..50"), cut safety advice, mask balances and limits, then `alertKind` (known non-payments:
+  `card_payment`, `notice`, `foreign`), then direction (whichever verb comes first), amount and name. `alertKind` runs before the SMS AI fallback, so the AI can't turn a known non-payment into one. A spend in another
+  currency is listed under "Couldn't read", never booked. Paying a card's bill by SMS calls `recordCardPayment` (one per issuer and amount within 3 days). Every bank's layout is in `tests/bank-formats.test.cjs` (made-up
+  messages, never copied from other projects: PennyWise is AGPL); add the new layout there first when a bank changes its wording. Regional-language SMS aren't read.
+- The Android filter (`SmsForwarder.kt`) is only a coarse sieve (codes and ordinary texts stay on the phone); that test reads its rules from the Kotlin source. Changing it needs a new APK installed by hand, so fix wording on the server.
+  The app sends each SMS's time and sender id (`bankFromText(text, sender)` names the bank when the text doesn't).
+- `recordTransaction`: when a message's reference becomes readable, the id it was saved under before (its text) is checked too, so re-sent SMS never double up. Both sides of one bank reference on two of your accounts become one
+  Self Transfer. `plausibleDate` ignores a day after the message came, or 60+ days before.
+- Statement password results: `statementGroups` returns `guess` (`opened`/`missed`/`trying`) and `needs` (`customer_id`, or `mobile` for SBI without a number), shown per bank in Settings → Gmail and Wallet, with "Try again now"
+  (`{retry: true}` to `/api/gmail/statements/hints`, which sets `statementRetryAt`). A password is saved for the kind the opened PDF turns out to be, not only the kind the email suggested.

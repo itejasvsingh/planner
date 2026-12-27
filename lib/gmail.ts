@@ -7,14 +7,14 @@ import { isLockedPdf, readStatement } from './statementFile';
 import { breakdownFromText, kindFromPdf } from './statementParse';
 import { importStatementRows, passwordVersion, statementKind, statementMonthsOf, statementSince, statementSlot, type StatementPassword, type StatementState } from './statementAuto';
 import { buildStatementPasswordCandidates, GUESS_VERSION, type StatementPasswordHints } from './statementPasswordCandidates';
-import { isAdEmail, isCardPaymentReceived, parseBankEmail, parseCardBill, readBankEmail } from './emailAlert';
+import { isAdEmail, isCardPaymentReceived, isForeignSpend, parseBankEmail, parseCardBill, readBankEmail } from './emailAlert';
 import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBills';
 import { investQuery, parseInvestment } from './investParse';
 import { recordInvestment } from './investTrack';
 import { accountLast4, availableBalance, cardPaymentAmount, creditCardOf } from './accountParse';
 import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord } from './moneyAccounts';
 import { logMessage } from './messageLog';
-import { istParts, recordTransaction, transactionDocId } from './recordTransaction';
+import { istParts, plausibleDate, recordTransaction, transactionDocId } from './recordTransaction';
 import { saveUnparsed } from './unparsed';
 import { looksLikeTransaction } from './unparsedText';
 
@@ -74,7 +74,7 @@ async function openMailboxes(phone: string, link: Record<string, any>): Promise<
 
 /** Statements that stayed locked are tried again at the next check (new details or a new password). */
 export async function retryLockedStatements(phone: string) {
-  await links().doc(phone).update({ statementTried: FieldValue.delete() });
+  await links().doc(phone).update({ statementTried: FieldValue.delete(), statementRetryAt: Date.now() });
   await boxRef(phone, 2).update({ statementTried: FieldValue.delete() }).catch(() => { /* no second mailbox */ });
 }
 const states = () => db.collection('gmail_oauth_states');
@@ -328,7 +328,7 @@ export async function refreshBalances(phone: string, deadline: number): Promise<
 }
 
 /** Bump when alert parsing improves: the next check re-reads the last 90 days once (recording is idempotent). */
-const PARSER_VERSION = 3;
+const PARSER_VERSION = 4;
 
 /**
  * Reads bank alert emails for one user and records their transactions, within Gmail's per-minute quota:
@@ -448,11 +448,11 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
             return;
           }
           // A bank email that reads like a payment but wasn't understood: listed (bank and day only, never its text)
-          if (!wasBill && bank && looksLikeTransaction(text)) await saveUnparsed(phone, { source: 'email', bank: bank.name, at }).catch(() => {});
+          if (!wasBill && bank && (isForeignSpend(text) || looksLikeTransaction(text))) await saveUnparsed(phone, { source: 'email', bank: bank.name, at }).catch(() => {});
           return;
         }
         const arrived = istParts(at);
-        const outcome = await recordTransaction(phone, tx, { source: 'gmail', dedupText: `gmail:${id}`, mailbox: box, date: tx.date || arrived.date, time: arrived.time, card: creditCardOf(text), account: accountLast4(text), bank: bankForSender(from) ? { id: bankForSender(from)!.id, name: bankForSender(from)!.name } : null, text });
+        const outcome = await recordTransaction(phone, tx, { source: 'gmail', dedupText: `gmail:${id}`, mailbox: box, date: plausibleDate(tx.date, arrived.date), time: arrived.time, card: creditCardOf(text), account: accountLast4(text), bank: bankForSender(from) ? { id: bankForSender(from)!.id, name: bankForSender(from)!.name } : null, text });
         if (outcome === 'added') added++;
         await logMessage(phone, { key: `gmail:${id}`, source: 'gmail', outcome, at, tx, itemId: transactionDocId(phone, tx, `gmail:${id}`), bank }).catch(() => {});
       });
@@ -584,6 +584,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           let res = await readStatement(buf);
           const locked = res.status === 'password';
           let opener: string | null = null;
+          let missedNow = false;
           if (res.status === 'password' && pw) { res = await readStatement(buf, open(pw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'card' : 'account'); }
           if (res.status === 'password' && otherPw) { res = await readStatement(buf, open(otherPw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'account' : 'card'); }
           // Still locked: try the passwords this bank is likely to have made from the person's saved details
@@ -602,13 +603,13 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
               res = attempt;
               opener = slot;
               // Kept like a password typed in by hand, so the next statement opens at once
-              passwords[slot] = { sealed: seal(guess), v: Date.now(), verified: true };
+              passwords[slot] = { sealed: seal(guess), v: Date.now(), verified: true, guessed: true };
               patch[`statementPasswords.${slot}`] = passwords[slot];
               break;
             }
             if (outOfTime) break; // continues in the next check
             if (opener) guessed = 'unlocked';
-            else if (!guessed) guessed = 'missed';
+            else { missedNow = true; if (!guessed) guessed = 'missed'; }
           }
           // The password that opened it is now known to work
           if (opener && !passwords[opener]?.verified && !patch[`statementPasswords.${opener}`]) patch[`statementPasswords.${opener}.verified`] = true;
@@ -619,6 +620,12 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           const creditCard = pdfKind ? pdfKind === 'card' : emailCard;
           if (pdfKind) kindOf.set(id, pdfKind);
           const slot = statementSlot(bank.id, creditCard ? 'card' : 'account');
+          // The email called it an account statement and the PDF is the card's (or the other way round): the password is
+          // the one for what the PDF is, or Wallet would go on asking for it
+          if (opener && opener !== slot && !passwords[slot]) {
+            passwords[slot] = { ...passwords[opener], verified: true };
+            patch[`statementPasswords.${slot}`] = passwords[slot];
+          }
           const pdfText = 'text' in res && res.text ? res.text : '';
           // The card or account number printed in the statement, not whatever the email mentions
           const last4 = creditCard
@@ -655,7 +662,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
             done.add(id);
             delete tried[id];
           } else if (res.status === 'password') {
-            status[slot] = { state: pw ? 'wrong_password' : 'needs_password', at, msgId: id, foundAt: Date.now() };
+            status[slot] = { state: pw ? 'wrong_password' : 'needs_password', at, msgId: id, foundAt: Date.now(), ...(missedNow ? { guessedAt: Date.now() } : {}) };
             tried[id] = { bank: slot, v: passwordVersion(passwords, bank.id) };
           } else {
             status[slot] = { state: 'unreadable', at, msgId: id, foundAt: Date.now() };

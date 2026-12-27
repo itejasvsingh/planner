@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     if (found.status !== 'ok') return NextResponse.json({ status: found.status, accounts: [], cards: [], searched: false, reading: false });
     after(() => readInBackground(user.phone, started));
     const link = (await db.collection('gmail_links').doc(user.phone).get()).data() || {};
-    return NextResponse.json({ status: 'ok', ...statementGroups(link), searched: true, reading: true });
+    return NextResponse.json({ status: 'ok', ...statementGroups(link, !user.phone.startsWith('910')), searched: true, reading: true });
   } catch (e) {
     return NextResponse.json({ error: explain((e as Error).message) }, { status: 502 });
   }

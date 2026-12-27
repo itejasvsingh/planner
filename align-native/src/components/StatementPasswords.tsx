@@ -8,9 +8,12 @@ import { useTheme } from '@/hooks/use-theme';
 import { whenSignedIn } from '@/lib/firebase';
 import { Radius } from '@/constants/theme';
 import {
-  gmailCloseBankCards, gmailFindStatements, gmailSetStatementMonths, gmailSetStatementPassword, gmailStatements,
+  gmailCloseBankCards, gmailFindStatements, gmailRetryStatements, gmailSetStatementMonths, gmailSetStatementPassword, gmailStatements,
   type StatementGroup, type StatementKind, type StatementLists,
 } from '@/lib/gmail-connect';
+
+/** Being opened with the saved details. A Customer ID can't be worked out, so that bank is asked for at once. */
+const beingTried = (g: StatementGroup) => g.guess === 'trying' && g.needs !== 'customer_id';
 
 /** A dropped connection reads better than the browser's own wording ("Load failed", "Failed to fetch"). */
 const friendly = (e: unknown) => {
@@ -89,6 +92,23 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
     }
   };
 
+  // Try the locked ones again with the details saved in Settings → Gmail
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    setRetrying(true);
+    setNote('');
+    try {
+      await gmailRetryStatements();
+      setNote('Trying your locked statements now. This list updates in about a minute.');
+      load();
+      refreshSoon();
+    } catch (e) {
+      setNote(friendly(e));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const save = async (bank: string, kind: StatementKind, password: string | null) => {
     setBusy(true);
     setNote('');
@@ -147,8 +167,9 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
     else if (g.locked === null) status = { text: 'Not checked yet', color: c.textTertiary };
     else if (g.wrongPassword) status = { text: 'Wrong password', color: c.expense };
     else if (g.unreadable) status = { text: 'Opened, but couldn’t read it', color: c.expense };
-    else if (g.hasPassword && g.verified) status = { text: '🔒 Password works ✓', color: c.income };
+    else if (g.hasPassword && g.verified) status = { text: g.guess === 'opened' ? 'Opened by Align ✓' : '🔒 Password works ✓', color: c.income };
     else if (g.hasPassword) status = { text: '🔒 Password not checked yet', color: c.textSecondary };
+    else if (beingTried(g)) status = { text: 'Align is trying…', color: c.textSecondary };
     else status = { text: '🔒 Needs password', color: c.expense };
     const action = g.locked === true ? (g.wrongPassword ? 'Try again' : g.hasPassword ? 'Change' : 'Add password') : null;
     return (
@@ -180,6 +201,15 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
             )}
           </View>
         </View>
+        {g.locked === true && !g.hasPassword && !beingTried(g) && (g.needs || g.guess === 'missed') ? (
+          <Text style={{ color: c.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 4 }}>
+            {g.needs === 'customer_id'
+              ? 'Usually your Customer ID, which only the bank gives you. Type it once and Align remembers it.'
+              : g.needs === 'mobile'
+                ? 'Usually made from your mobile number. Add it in Settings → Your account, or type the password once.'
+                : 'Align tried your saved details and none opened it. Type it once and Align remembers it.'}
+          </Text>
+        ) : null}
         {!open && g.wrongPassword && (
           <Text style={{ color: c.expense, fontSize: 12, marginTop: 4 }}>The saved password didn’t open the latest statement. Tap Try again and enter it again.</Text>
         )}
@@ -234,10 +264,25 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
 
   if (!lists) return mode === 'pending' ? null : <ActivityIndicator color={c.accent} style={{ marginTop: 16 }} />;
 
+  const everyone = [...lists.accounts, ...lists.cards];
+  const retryButton = lists.hasHints && everyone.some((g) => g.locked === true && !g.hasPassword && !beingTried(g)) ? (
+    <Pressable accessibilityRole="button" disabled={retrying} onPress={() => void retry()} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
+      <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>{retrying ? 'Starting…' : 'Try again now'}</Text>
+    </Pressable>
+  ) : null;
+
   if (mode === 'pending') {
-    const waiting = (g: StatementGroup) => g.locked === true && (!g.hasPassword || g.wrongPassword);
-    const pending = [...lists.accounts, ...lists.cards].filter(waiting);
-    if (!pending.length) return null;
+    const waiting = (g: StatementGroup) => g.locked === true && (!g.hasPassword || g.wrongPassword) && !beingTried(g);
+    const pending = everyone.filter(waiting);
+    const trying = everyone.filter((g) => g.locked === true && !g.hasPassword && beingTried(g)).length;
+    if (!pending.length) {
+      return trying ? (
+        <View style={[styles.box, { backgroundColor: c.backgroundElement, borderColor: c.border, marginTop: 0, flexDirection: 'row', alignItems: 'center' }]}>
+          <ActivityIndicator color={c.accent} size="small" />
+          <Text style={{ color: c.textSecondary, fontSize: 14, flex: 1 }}>Align is working out the password for {trying === 1 ? '1 statement' : `${trying} statements`}. You don’t need to do anything.</Text>
+        </View>
+      ) : null;
+    }
     return (
       <View style={[styles.box, { backgroundColor: c.backgroundElement, borderColor: c.expense, marginTop: 0 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -251,8 +296,9 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
         </Text>
         <View style={[styles.list, { borderColor: c.border }]}>{pending.map(row)}</View>
         <Pressable accessibilityRole="button" onPress={() => router.push('/settings/gmail')} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
-          <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>Let Align work it out</Text>
+          <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>{lists.hasHints ? 'Check your saved details' : 'Let Align work it out'}</Text>
         </Pressable>
+        {retryButton}
         {!!note && <Text accessibilityLiveRegion="polite" style={{ color: c.textSecondary, fontSize: 13 }}>{note}</Text>}
       </View>
     );
@@ -293,6 +339,7 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
       </Pressable>
       {any && list('Bank accounts', Landmark, lists.accounts)}
       {any && list('Credit cards', CreditCard, lists.cards)}
+      {retryButton}
       {!!lists.closedCards?.length && (
         <View style={{ gap: 6 }}>
           <Text style={{ color: c.textSecondary, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' }}>Closed cards</Text>

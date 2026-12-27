@@ -16,9 +16,11 @@ import { guessCategory } from './smsParse';
  */
 
 /** `verified`: it has opened one of that bank's statement PDFs (checked on save, or when a statement was read). */
-export type StatementPassword = { sealed: string; v: number; verified?: boolean };
+export type StatementPassword = { sealed: string; v: number; verified?: boolean; /** Align worked it out from the saved details */ guessed?: boolean };
 export type StatementState = {
   state: 'ok' | 'needs_password' | 'wrong_password' | 'unreadable'; at: number; locked?: boolean; added?: number;
+  /** When Align last tried every password it could make from the saved details, without luck. */
+  guessedAt?: number;
   /** Which email, and when Align found it (for "new statement" notifications). */
   msgId?: string; foundAt?: number; rows?: number; from?: string; to?: string;
   /** Compared with what alerts recorded for the same account/card: those the statement doesn't have. */
@@ -60,7 +62,7 @@ export async function setStatementPassword(phone: string, bankId: string, passwo
   const ref = db.collection('gmail_links').doc(phone);
   const field = `statementPasswords.${statementSlot(bankId, kind)}`;
   if (!password) {
-    await ref.update({ [field]: FieldValue.delete() });
+    await ref.update({ [field]: FieldValue.delete(), [`statementStatus.${statementSlot(bankId, kind)}`]: FieldValue.delete() });
     return;
   }
   await ref.update({ [field]: { sealed: seal(password), v: Date.now(), verified } satisfies StatementPassword });
@@ -168,6 +170,10 @@ export type StatementGroup = {
   hasPassword: boolean;
   /** The saved password didn't open the last one. */
   wrongPassword: boolean;
+  /** Passwords made from the saved details: one opened it, none did, or they're being tried. Null: not tried. */
+  guess: 'opened' | 'missed' | 'trying' | null;
+  /** What this bank's password is usually made of, when Align can't make it. */
+  needs: 'customer_id' | 'mobile' | null;
   /** The bank is ticked in Settings → Gmail (else its statements aren't read until it is). */
   selected: boolean;
 };
@@ -183,12 +189,29 @@ export function statementSince(months: number, now = Date.now()) {
   return d.getTime();
 }
 
-export function statementGroups(link: Record<string, any>): { accounts: StatementGroup[]; cards: StatementGroup[]; months: number; closedCards: { bankId: string; bankName: string }[] } {
+// Account statements locked with a number only the bank gives out
+const CUSTOMER_ID = new Set(['hdfc', 'idbi', 'yes']);
+/** Long enough for the 15-minute checks to reach every locked statement; after that it isn't "trying" any more. */
+const TRYING_MS = 6 * 3600_000;
+
+/** `mobile`: the person's own number is known (someone who signed up by email may not have added it). */
+export function statementGroups(link: Record<string, any>, mobile = true): { accounts: StatementGroup[]; cards: StatementGroup[]; months: number; hasHints: boolean; closedCards: { bankId: string; bankName: string }[] } {
   const months = statementMonthsOf(link);
   const since = statementSince(months);
   const index = ((link.statementIndex || []) as { bankId: string; bankName: string; kind: StatementKind; date: number; locked: boolean | null }[]).filter((s) => s.date >= since);
   const passwords = (link.statementPasswords || {}) as Record<string, StatementPassword>;
   const status = (link.statementStatus || {}) as Record<string, StatementState>;
+  const hints = link.statementHints || {};
+  const hasHints = !!(hints.fullName || hints.dob || hints.pan);
+  const retryAt = Number(link.statementRetryAt || 0);
+  const guessOf = (slot: string): StatementGroup['guess'] => {
+    if (passwords[slot]) return passwords[slot].guessed ? 'opened' : null;
+    if (!hasHints) return null;
+    const guessedAt = Number(status[slot]?.guessedAt || 0);
+    if (guessedAt && guessedAt >= retryAt) return 'missed';
+    // Neither: not tried yet with these details, so nothing is claimed
+    return retryAt && Date.now() - retryAt < TRYING_MS ? 'trying' : null;
+  };
   const groups = new Map<string, StatementGroup>();
   const closedIssuers = (link.closedIssuers || []) as string[];
   const closedNames = new Map<string, string>(((link.closedBanks || []) as string[]).map((b) => [b, bankNameById(b)]));
@@ -196,10 +219,14 @@ export function statementGroups(link: Record<string, any>): { accounts: Statemen
     // Every card from this bank is closed: its card statements aren't listed (shown under "Closed cards" instead)
     if (s.kind === 'card' && closedIssuers.includes(s.bankId)) { closedNames.set(s.bankId, s.bankName); continue; }
     const slot = statementSlot(s.bankId, s.kind);
+    // Opened with a password kept under the bank's other kind of statement: nothing to ask for
+    const opened = status[slot]?.state === 'ok' && status[slot]?.locked === true;
     const g = groups.get(slot) || {
       bankId: s.bankId, bankName: s.bankName, kind: s.kind, count: 0, latest: 0, locked: null as boolean | null,
-      hasPassword: !!passwords[slot], wrongPassword: status[slot]?.state === 'wrong_password',
-      verified: passwords[slot]?.verified === true && status[slot]?.state !== 'wrong_password',
+      hasPassword: !!passwords[slot] || opened, wrongPassword: status[slot]?.state === 'wrong_password',
+      guess: opened && !passwords[slot] ? null : guessOf(slot),
+      needs: s.kind !== 'account' ? null : CUSTOMER_ID.has(s.bankId) ? 'customer_id' as const : s.bankId === 'sbi' && !mobile ? 'mobile' as const : null,
+      verified: (passwords[slot]?.verified === true || opened) && status[slot]?.state !== 'wrong_password',
       unreadable: status[slot]?.state === 'unreadable',
       // Statements are read from every bank, ticked or not
       selected: true,
@@ -212,7 +239,7 @@ export function statementGroups(link: Record<string, any>): { accounts: Statemen
   }
   const all = [...groups.values()].sort((a, b) => Number(b.locked === true) - Number(a.locked === true) || b.latest - a.latest);
   return {
-    accounts: all.filter((g) => g.kind === 'account'), cards: all.filter((g) => g.kind === 'card'), months,
+    accounts: all.filter((g) => g.kind === 'account'), cards: all.filter((g) => g.kind === 'card'), months, hasHints,
     closedCards: [...closedNames.entries()].map(([bankId, bankName]) => ({ bankId, bankName })),
   };
 }

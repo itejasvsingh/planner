@@ -26,9 +26,55 @@ export type AccountBalance = {
 };
 export type AccountEdit = { excluded?: boolean; ifsc?: string | null; accountNumber?: string | null; holder?: string | null; swift?: string | null };
 
+// "State Bank of India", "Union Bank of India" and "Central Bank of India" used to be read as Bank of India
+const ONCE_BOI = new Set(['sbi', 'union', 'in_centralbankofindia']);
+/** An unlisted bank is named by its SMS ("South Indian") or its address ("southindianbank.bank.in"): the same bank. */
+const bankCore = (id: string) => id.replace(/^in_/, '').replace(/(?:smallfinance)?bank$/, '');
+
+/**
+ * The account a balance belongs to, among those already kept, and older records of the same account from before Align
+ * could tell its bank or last digits: those are folded into it, or one account would count twice in the bank total.
+ */
+async function sameAccount<A extends Omit<AccountBalance, 'id'>>(phone: string, a: A): Promise<{ account: A; old: string[] }> {
+  const kept = (await root(phone).collection('accounts').get()).docs.map((d) => ({ ...(d.data() as AccountBalance), id: d.id }));
+  if (kept.some((k) => k.id === `${a.bankId}_${a.last4 || 'account'}`) && kept.length === 1) return { account: a, old: [] };
+  const known = kept.filter((k) => k.last4 && k.bankId !== 'bank');
+  let account = a;
+  const match = a.last4
+    ? known.filter((k) => k.last4 === a.last4 && (a.bankId === 'bank' || bankCore(k.bankId) === bankCore(a.bankId)))
+    : known.filter((k) => bankCore(k.bankId) === bankCore(a.bankId));
+  // The digits or the bank are missing, and only one account fits
+  if (match.length === 1) account = { ...a, bankId: match[0].bankId, bankName: match[0].bankName, last4: match[0].last4 };
+  if (!account.last4 || account.bankId === 'bank') return { account, old: [] };
+  const names = ['bank', ...(ONCE_BOI.has(account.bankId) ? ['boi'] : [])];
+  const old = kept.filter((k) => k.at <= a.at && ((k.last4 === account.last4 && names.includes(k.bankId)) || (!k.last4 && [account.bankId, ...names].includes(k.bankId)))).map((k) => k.id);
+  return { account, old };
+}
+
+/** Moves an older record's daily balances and typed details to the account it turned out to be. */
+async function foldAccount(phone: string, oldId: string, id: string) {
+  const from = root(phone).collection('accounts').doc(oldId);
+  const to = root(phone).collection('accounts').doc(id);
+  const edits = root(phone).collection('account_edits');
+  const [days, had, now] = await Promise.all([from.collection('history').get(), edits.doc(oldId).get(), edits.doc(id).get()]);
+  const batch = db.batch();
+  for (const d of days.docs.slice(-200)) {
+    batch.set(to.collection('history').doc(d.id), d.data(), { merge: true });
+    batch.delete(d.ref);
+  }
+  if (had.exists) {
+    batch.set(edits.doc(id), { ...had.data(), ...now.data() });
+    batch.delete(had.ref);
+  }
+  batch.delete(from);
+  await batch.commit();
+}
+
 /** Keeps the newest balance seen for an account (older messages read later don't overwrite it). */
-export async function saveBalance(phone: string, a: Omit<AccountBalance, 'id'>) {
+export async function saveBalance(phone: string, balance: Omit<AccountBalance, 'id'>) {
+  const { account: a, old } = await sameAccount(phone, balance);
   const id = `${a.bankId}_${a.last4 || 'account'}`;
+  for (const o of old) if (o !== id) await foldAccount(phone, o, id);
   const ref = root(phone).collection('accounts').doc(id);
   const date = istParts(a.at).date;
   const dayRef = ref.collection('history').doc(date);
@@ -48,6 +94,9 @@ export async function saveAccountEdit(phone: string, id: string, edit: AccountEd
 
 export async function recordCardPayment(phone: string, issuer: string, amount: number, at: number) {
   const date = istParts(at).date;
+  // One payment is often confirmed twice (SMS and email, or CRED and the card's bank), sometimes a day or two apart
+  const same = await root(phone).collection('card_payments').where('issuer', '==', issuer).where('amount', '==', amount).get();
+  if (same.docs.some((d) => Math.abs(Number(d.data().at) - at) < 3 * 86_400_000)) return;
   await root(phone).collection('card_payments').doc(sha(`${issuer}|${amount}|${date}`)).set({ issuer, amount, at, date });
 }
 

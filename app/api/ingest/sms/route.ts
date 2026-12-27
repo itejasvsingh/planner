@@ -3,14 +3,15 @@ import { createHash } from 'node:crypto';
 import { db } from '../../../../lib/firebase';
 import { generateJson } from '../../../../lib/ai';
 import { consumeRateLimit } from '../../../../lib/rateLimit';
-import { parseTransactionSms, readTransactionSms, isAd, guessCategory, type ParsedTransaction } from '../../../../lib/smsParse';
+import { alertKind, parseTransactionSms, readTransactionSms, isAd, guessCategory, type ParsedTransaction } from '../../../../lib/smsParse';
 import { alertWindow, isAdEmail, parseBankEmail, readBankEmail } from '../../../../lib/emailAlert';
-import { accountLast4, availableBalance, bankFromText, creditCardOf } from '../../../../lib/accountParse';
+import { accountLast4, availableBalance, bankFromText as bankNamed, cardPaymentAmount, creditCardOf } from '../../../../lib/accountParse';
 import { saveUnparsed } from '../../../../lib/unparsed';
 import { looksLikeTransaction } from '../../../../lib/unparsedText';
-import { saveBalance } from '../../../../lib/moneyAccounts';
+import { recordCardPayment, saveBalance } from '../../../../lib/moneyAccounts';
+import { markBillsPaid } from '../../../../lib/cardBills';
 import { logMessage } from '../../../../lib/messageLog';
-import { istParts, recordTransaction, transactionDocId } from '../../../../lib/recordTransaction';
+import { istParts, plausibleDate, recordTransaction, transactionDocId } from '../../../../lib/recordTransaction';
 import { parseInvestment } from '../../../../lib/investParse';
 import { recordInvestment } from '../../../../lib/investTrack';
 
@@ -75,6 +76,9 @@ export async function POST(req: Request) {
   const queryKey = new URL(req.url).searchParams.get('k');
   const token = String(body.token || (auth?.startsWith('Bearer ') ? auth.slice(7) : '') || queryKey || '').trim();
   const source: 'sms' | 'email' = body.source === 'email' ? 'email' : 'sms';
+  // The SMS sender id ("VM-HDFCBK-S"), sent by the Android app: says which bank when the text doesn't
+  const sender = typeof body.sender === 'string' ? body.sender.slice(0, 20) : null;
+  const bankFromText = (t: string) => bankNamed(t, sender);
   const raw = typeof body.text === 'string' ? body.text.trim().slice(0, 8000) : '';
   // Emails wrap the transaction in greetings and disclaimers; keep just the transaction sentences.
   const text = source === 'email' ? alertWindow(raw) || raw.slice(0, 1500) : raw;
@@ -84,7 +88,7 @@ export async function POST(req: Request) {
 
   const tokenHash = sha256(token);
   try {
-    if (!(await consumeRateLimit(`ingest_${tokenHash.slice(0, 32)}`, 200, 60 * 60 * 1000))) {
+    if (!(await consumeRateLimit(`ingest_${tokenHash.slice(0, 32)}`, 600, 60 * 60 * 1000))) {
       return NextResponse.json({ status: 'error', message: 'Too many messages this hour' }, { status: 429 });
     }
   } catch {
@@ -103,6 +107,32 @@ export async function POST(req: Request) {
     investOutcome = await recordInvestment(phone, inv, at).catch(() => 'ignored' as const);
   }
 
+  // Understood, and not something to record. Asked before the AI fallback, which could still make a payment of it
+  const kind = source === 'sms' ? alertKind(text) : null;
+  if (kind && body.dryRun !== true) {
+    const at = typeof body.date === 'string' && sentDate(body.date) ? new Date(body.date).getTime() : Date.now();
+    const bank = bankFromText(text);
+    if (kind === 'card_payment') {
+      // The card named in the text, not the sender: Kotak's app says "your ICICI card bill was paid"
+      const issuer = bankNamed(text) || bank;
+      // You paid your card's bill: less owed on the card, not income
+      const paid = cardPaymentAmount(text);
+      if (issuer && paid) {
+        await recordCardPayment(phone, issuer.id, paid, at);
+        await markBillsPaid(phone, issuer.id).catch(() => 0);
+      }
+      return NextResponse.json({ status: 'card_payment', message: 'Card bill payment noted' });
+    }
+    if (kind === 'foreign') {
+      await saveUnparsed(phone, { source: 'sms', text, bank: bank?.name || null, at }).catch(() => {});
+      return NextResponse.json({ status: 'unread', message: 'Spent in another currency: add the rupee amount yourself' });
+    }
+    // Money between your own accounts isn't recorded from the receiving side, but the balance it quotes still counts
+    const quoted = /\botp/i.test(text) ? null : availableBalance(text);
+    if (quoted && bank) await saveBalance(phone, { bankId: bank.id, bankName: bank.name, last4: quoted.last4, balance: quoted.balance, at }).catch(() => {});
+    return NextResponse.json(investOutcome === 'added' ? { status: 'investment', message: `Investment updated: ${inv!.name}` } : { status: 'ignored', message: 'Not a transaction' });
+  }
+
   let tx = source === 'email' ? parseBankEmail(raw) : text ? parseTransactionSms(text) : null;
   // Marketing that mentions money is never recorded, nor sent to the AI fallback. If it would have counted, it's
   // listed in the message log, where the person can say it was a payment after all.
@@ -115,7 +145,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: 'ignored', message: 'Looks like an ad, not a payment' });
   }
   // Emails never go to the AI fallback (see /privacy); only SMS text does.
-  if (!tx && text && source === 'sms' && /(?:rs\.?|inr|₹)[.:]?\s*[\d,]/i.test(text) && /debit|credit|spent|paid|sent|received/i.test(text)) {
+  if (!tx && !kind && text && source === 'sms' && /(?:rs\.?|inr|₹)[.:]?\s*[\d,]/i.test(text) && /debit|credit|spent|paid|sent|received/i.test(text)) {
     tx = await parseWithAi(text);
   }
   if (!tx) {
@@ -141,7 +171,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: 'test', message: `Works! Would add ₹${tx.amount.toLocaleString('en-IN')} · ${tx.merchant} · ${tx.category}`, ...tx });
   }
 
-  const date = tx.date || sentDate(body.date) || todayIST();
+  const date = plausibleDate(tx.date, sentDate(body.date) || todayIST(), sentDate(body.date) ? 60 : 400);
   // When the SMS/email arrived (the app sends it for older SMS), used if the text has no time
   const arrivedMs = typeof body.date === 'string' && sentDate(body.date) ? new Date(body.date).getTime() : Date.now();
   // The balance the alert quotes (only the number) and the credit card it was spent on, if any

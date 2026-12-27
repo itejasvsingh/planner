@@ -22,7 +22,7 @@ export async function allMerchantRules(phone: string): Promise<{ merchants: Reco
 }
 
 /** Wording banks use for moving money between your own accounts. */
-export const SELF_TRANSFER = /\bself[\s-]*(?:transfer|trf|a\/c|account)\b|\bto\s+self\b|\bown\s+(?:a\/c|account|acct)\b|\bsweep(?:\s*(?:in|out))?\b/i;
+export const SELF_TRANSFER = /\bself[\s-]*(?:transfer|trf|a\/c|account)\b|\bto\s+self\b|\bown\s+(?:a\/c|account|acct)\b|\btransferred to your (?:other )?(?:a\/c|account|acct)\b|\bsweep(?:\s*(?:in|out))?\b/i;
 
 /** The user's category for this merchant, if they set one. */
 export function ruleFor(rules: Record<string, string>, merchant: string | null | undefined): string | null {

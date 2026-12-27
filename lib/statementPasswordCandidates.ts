@@ -16,7 +16,7 @@ export type StatementPasswordHints = {
 };
 
 /** Bump when the combinations improve: statements that couldn't be opened before are tried once more. */
-export const GUESS_VERSION = 1;
+export const GUESS_VERSION = 2;
 const MAX_CANDIDATES = 60;
 
 /** "14/05/1998", "1998-05-14", "14051998", "14-5-98" → its parts; null when it isn't a real date. */

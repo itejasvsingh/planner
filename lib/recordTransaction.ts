@@ -33,6 +33,17 @@ const sameDirection = (a: string, b: string) => a === b || ((a === 'transfer' ||
 /** A transaction as saved: your rules can turn an expense into a transfer. */
 type Recorded = Omit<ParsedTransaction, 'type'> & { type: ParsedTransaction['type'] | 'transfer' };
 
+/**
+ * The day to file it under: the one the message gives, unless that can't be when it happened (a due date, a mistyped
+ * year), then the day the message came.
+ */
+export function plausibleDate(said: string | null, arrived: string, maxDaysOld = 60): string {
+  return said && said <= shiftDate(arrived, 1) && said >= shiftDate(arrived, -maxDaysOld) ? said : arrived;
+}
+
+/** Two references of the same kind that differ are two payments; a bank's RRN and an app's own id say nothing. */
+const refsDiffer = (a: string, b: string) => a !== b && a.length === b.length && /^\d+$/.test(a) === /^\d+$/.test(b);
+
 async function recordedElsewhere(phone: string, tx: Recorded, date: string, source: Channel, mailbox: number) {
   for (const d of [date, shiftDate(date, -1), shiftDate(date, 1)]) {
     const onDay = db.collection('planner_items').where('ownerId', '==', phone).where('date', '==', d);
@@ -48,7 +59,7 @@ async function recordedElsewhere(phone: string, tx: Recorded, date: string, sour
       if (!sameDirection(xType, tx.type) || !AUTOMATIC.includes(x.source)) continue;
       // The same channel twice is two payments, except one alert that reached both of a person's Gmail accounts
       if (x.source === source && !(source === 'gmail' && (x.mailbox || 1) !== mailbox)) continue;
-      if (tx.ref && x.ref && String(x.ref) !== tx.ref) continue;
+      if (tx.ref && x.ref && refsDiffer(String(x.ref), tx.ref)) continue;
       return true;
     }
   }
@@ -83,6 +94,9 @@ export async function recordTransaction(
   let tx: Recorded = parsed;
   // `docId`: statement rows use the ids manual statement import gives them, so the two never double up
   const ref = db.collection('planner_items').doc(opts.docId || transactionDocId(phone, tx, opts.dedupText));
+  // The same message saved (or deleted) before Align could read its reference is filed under its text: when old SMS are
+  // sent again ("Refresh balances") it must not be added a second time
+  const older = !opts.docId && tx.ref && opts.dedupText ? db.collection('planner_items').doc(transactionDocId(phone, { ref: null }, opts.dedupText)) : null;
 
   // Your rules first: money to family or your own accounts is a transfer, and your category beats the guess
   const rules = opts.rules || (await allMerchantRules(phone));
@@ -94,7 +108,18 @@ export async function recordTransaction(
   const category = tx.type === 'transfer' ? tx.category : ruleFor(rules.merchants, tx.merchant) || tx.category;
 
   const created = await db.runTransaction(async (t) => {
-    if ((await t.get(ref)).exists) return false;
+    const [now, before] = await Promise.all([t.get(ref), older ? t.get(older) : null]);
+    if (now.exists) {
+      // Both sides of one bank reference (out of one of your accounts, into another): you moved your own money
+      const x = now.data()!;
+      const opposite = (x.type === 'expense' && tx.type === 'income') || (x.type === 'income' && tx.type === 'expense');
+      if (opposite && tx.ref && opts.source !== 'statement' && x.ref === tx.ref && x.amount === tx.amount && AUTOMATIC.includes(x.source) && !x.split
+        && opts.account && x.accountLast4 && x.accountLast4 !== opts.account) {
+        t.update(ref, { type: 'transfer', category: 'Self Transfer', tags: ['Self Transfer'], accountLast4: x.type === 'expense' ? x.accountLast4 : opts.account });
+      }
+      return false;
+    }
+    if (before?.exists) return false;
     t.set(ref, {
       ownerId: phone,
       type: tx.type,

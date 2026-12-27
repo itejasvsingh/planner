@@ -8,6 +8,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { Radius } from '@/constants/theme';
 import { triggerHaptic } from '@/lib/haptics';
 import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus, type MailboxStatus, type StatementHintStatus } from '@/lib/gmail-connect';
+import StatementPasswords from '@/components/StatementPasswords';
 import { gmailStatementHints, gmailSaveStatementHints, gmailClearStatementHints } from '@/lib/gmail-connect';
 import BankPicker from '@/components/BankPicker';
 
@@ -153,6 +154,10 @@ export default function GmailScreen() {
     }
   };
 
+  // The list of banks under it: again now, then as the background check gets through the locked ones
+  const [listKey, setListKey] = useState(0);
+  const listTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => listTimers.current.forEach(clearTimeout), []);
   const updateHints = async (save: () => Promise<StatementHintStatus>, done: string) => {
     setSavingHints(true);
     try {
@@ -161,6 +166,9 @@ export default function GmailScreen() {
       setHintDob('');
       setHintPan('');
       setNote({ ok: true, text: done });
+      listTimers.current.forEach(clearTimeout);
+      setListKey((k) => k + 1);
+      listTimers.current = [25_000, 60_000].map((ms) => setTimeout(() => setListKey((k) => k + 1), ms));
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
     } finally {
@@ -168,7 +176,7 @@ export default function GmailScreen() {
     }
   };
   const onSaveHints = () =>
-    updateHints(() => gmailSaveStatementHints({ fullName: hintName || null, dob: hintDob || null, pan: hintPan || null }), 'Saved. Align is trying your locked statements now; check Wallet in a minute.');
+    updateHints(() => gmailSaveStatementHints({ fullName: hintName || null, dob: hintDob || null, pan: hintPan || null }), 'Saved. Align is trying your locked statements now. Each bank below shows how it went in about a minute.');
   const onClearHints = () => updateHints(gmailClearStatementHints, 'Removed.');
 
   const connected = status?.connected ? status : null;
@@ -297,6 +305,8 @@ export default function GmailScreen() {
           </View>
         </View>
       ) : null}
+
+      {connected ? <StatementPasswords refreshKey={listKey} /> : null}
 
       <View style={styles.links}>
         <Pressable onPress={() => router.push('/settings/email')}>
