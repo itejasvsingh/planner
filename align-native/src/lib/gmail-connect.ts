@@ -116,7 +116,7 @@ export type StatementGroup = {
   /** What this bank usually uses, when Align can't make it */ needs?: 'customer_id' | 'mobile' | null;
 };
 import type { StatementRecord } from '@/lib/statement-summary';
-export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** Details to make passwords from are saved */ hasHints?: boolean; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[]; /** Generator tracking metadata from the last Gmail sync */ statementGeneratorLast?: { used: boolean; triedCount: number; result: 'unlocked' | 'missed' | 'not_needed'; at?: number; };
+export type StatementLists = { accounts: StatementGroup[]; cards: StatementGroup[]; searched: boolean; /** Details to make passwords from are saved */ hasHints?: boolean; /** Statements waiting to be read */ left?: number; /** How far back statements are read */ months?: number; /** Banks whose cards are all closed */ closedCards?: { bankId: string; bankName: string }[]; /** Generator tracking metadata from the last Gmail sync */ statementGeneratorLast?: { used: boolean; triedCount: number; result: 'unlocked' | 'missed' | 'not_needed'; at?: number; };
   /** When Gmail was last searched for statements */ searchedAt?: number | null;
   /** Statements Align opened in the window */ read?: StatementRecord[];
 };
@@ -173,6 +173,9 @@ export const gmailSaveStatementHints = (payload: StatementHintInput) =>
     method: 'POST',
     body: JSON.stringify(payload),
   });
+
+/** Reads the statements the last check didn't get to. */
+export const gmailReadMore = () => call<{ ok: true }>('/api/gmail/statements', { method: 'POST', body: JSON.stringify({ more: true }) });
 
 /** Tries every locked statement again with the details already saved. */
 export const gmailRetryStatements = () =>

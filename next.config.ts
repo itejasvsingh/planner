@@ -2,6 +2,18 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Reading statements that are only a picture (lib/statementOcr.ts): the recogniser runs in its own worker file and
+  // loads its data from disk, which Next can't see from the code
+  serverExternalPackages: ['tesseract.js', '@napi-rs/canvas'],
+  outputFileTracingIncludes: Object.fromEntries(['/api/statement', '/api/gmail/sync', '/api/gmail/sync-all', '/api/gmail/statements', '/api/gmail/statements/find', '/api/gmail/statements/hints'].map((route) => [route, [
+    './node_modules/tesseract.js/src/**',
+    './node_modules/tesseract.js/package.json',
+    // On a server it always loads the full version, whatever is asked for (tesseract.js 7)
+    './node_modules/tesseract.js-core/{package.json,index.js,tesseract-core.js,tesseract-core.wasm,tesseract-core-simd.js,tesseract-core-simd.wasm,tesseract-core-relaxedsimd.js,tesseract-core-relaxedsimd.wasm}',
+    './node_modules/@tesseract.js-data/eng/4.0.0_best_int/**',
+    './node_modules/{bmp-js,idb-keyval,is-url,node-fetch,opencollective-postinstall,regenerator-runtime,wasm-feature-detect,zlibjs,whatwg-url,tr46,webidl-conversions}/**',
+    './node_modules/@napi-rs/canvas*/**',
+  ]])),
   async rewrites() {
     return {
       beforeFiles: [

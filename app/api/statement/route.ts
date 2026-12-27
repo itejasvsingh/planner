@@ -46,7 +46,7 @@ export async function POST(req: Request) {
   if (!allowed) return NextResponse.json({ status: 'error', message: 'Too many uploads this hour. Try again later.' }, { status: 429, headers });
 
   try {
-    const result = await readStatement(buf, password);
+    const result = await readStatement(buf, password, { ocrUntil: Date.now() + 40_000 });
     if (result.status === 'password') {
       return NextResponse.json({ status: 'password', incorrect: result.incorrect }, { headers });
     }

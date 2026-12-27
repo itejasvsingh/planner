@@ -66,11 +66,20 @@ type Rules = { merchants: Record<string, string>; transfers: Record<string, stri
 
 export type StatementEntry = { tx: ParsedTransaction; date: string; docId: string; text: string };
 
+// What a statement row is saved with. Anything more was added by the person in the app
+const OWN_FIELDS = new Set(['ownerId', 'type', 'title', 'amount', 'date', 'dueDate', 'time', 'category', 'tags', 'splits', 'source', 'ref', 'cardLast4', 'accountLast4', 'bankId', 'bankName', 'autoDetected', 'createdAt']);
+const untouched = (x: Record<string, any>) => Object.keys(x).every((k) => OWN_FIELDS.has(k)) && !x.splits?.length && x.tags?.length === 1 && x.tags[0] === x.category;
+
 /**
  * Every row of a statement at once, by the same rules as `recordTransaction` (source 'statement'). One by one, each
  * row cost seven database trips, so a long statement ran out of time and started over at every check.
+ *
+ * A statement can be read again when the reader improves, and a row's details (so its id) may come out differently: a
+ * row already saved for this account on that day, with that amount and direction, is the same row. `balances` are the
+ * balances printed on each day: an earlier version saved some of those as amounts, and they're taken back out
+ * (untouched ones only; a copy is kept in money_accounts/<phone>/removed).
  */
-export async function recordStatement(phone: string, entries: StatementEntry[], opts: { rules: Rules; card: string | null; account: string | null }): Promise<number> {
+export async function recordStatement(phone: string, entries: StatementEntry[], opts: { rules: Rules; card: string | null; account: string | null; balances?: { date: string; balance: number }[] }): Promise<number> {
   if (!entries.length) return 0;
   const items = db.collection('planner_items');
   const days = [...new Set(entries.flatMap((e) => [e.date, shiftDate(e.date, -1), shiftDate(e.date, 1)]))];
@@ -79,24 +88,55 @@ export async function recordStatement(phone: string, entries: StatementEntry[], 
     Promise.all(chunk(days, 30).map((d) => items.where('ownerId', '==', phone).where('date', 'in', d).get())),
     Promise.all(chunk(entries, 300).map((e) => db.getAll(...e.map((x) => items.doc(x.docId))))),
   ]);
-  const saved = near.flatMap((s) => s.docs.map((d) => d.data()));
+  const saved = near.flatMap((s) => s.docs);
   const exists = new Set(there.flat().filter((d) => d.exists).map((d) => d.id));
-  const fresh = entries.filter((e) => {
+  const number = opts.card || opts.account;
+  /** With no account number printed, another bank's entries look the same: the name has to match too. */
+  const alike = (x: Record<string, any>, e: { tx: Recorded }) => !!number || String(x.title || '').toLowerCase().startsWith(e.tx.merchant.toLowerCase().slice(0, 8));
+  const mine = saved.filter((d) => { const x = d.data(); return x.source === 'statement' && (x.cardLast4 || x.accountLast4 || null) === number; });
+  const all = entries.map((e) => ({ ...e, tx: withRules(e.tx, opts.rules, e.text) }));
+
+  const used = new Set<string>(all.filter((e) => exists.has(e.docId)).map((e) => e.docId));
+  const updates: { ref: FirebaseFirestore.DocumentReference; tx: Recorded }[] = [];
+  const fresh = all.filter((e) => {
     if (exists.has(e.docId)) return false;
     exists.add(e.docId);
-    return true;
-  }).map((e) => ({ ...e, tx: withRules(e.tx, opts.rules, e.text) })).filter((e) => {
-    const close = [e.date, shiftDate(e.date, -1), shiftDate(e.date, 1)];
-    return !saved.some((x) => close.includes(x.date) && (x.amount === e.tx.amount || x.split?.total === e.tx.amount) && samePayment(x, e.tx, 'statement', 1));
-  });
-  for (const part of chunk(fresh, 400)) {
-    const batch = db.batch();
-    for (const e of part) {
-      const category = e.tx.type === 'transfer' ? e.tx.category : ruleFor(opts.rules.merchants, e.tx.merchant) || e.tx.category;
-      batch.set(items.doc(e.docId), itemOf(phone, e.tx, category, { source: 'statement', date: e.date, card: opts.card ? { last4: opts.card } : null, account: opts.account }));
+    const before = mine.find((d) => {
+      const x = d.data();
+      return !used.has(d.id) && x.date === e.date && x.amount === e.tx.amount && alike(x, e) && sameDirection(x.type === 'deleted' ? String(x.deletedType) : String(x.type), e.tx.type);
+    });
+    if (before) {
+      used.add(before.id);
+      // Known now to be a move between your own accounts
+      if (e.tx.type === 'transfer' && before.data().type === 'expense' && untouched(before.data())) updates.push({ ref: before.ref, tx: e.tx });
+      return false;
     }
+    const close = [e.date, shiftDate(e.date, -1), shiftDate(e.date, 1)];
+    return !saved.some((d) => { const x = d.data(); return close.includes(x.date) && (x.amount === e.tx.amount || x.split?.total === e.tx.amount) && samePayment(x, e.tx, 'statement', 1); });
+  });
+  const wrong = mine.filter((d) => {
+    const x = d.data();
+    return !used.has(d.id) && (x.type === 'expense' || x.type === 'income') && untouched(x) && (opts.balances || []).some((b) => b.date === x.date && Math.abs(Math.abs(b.balance) - x.amount) < 0.011)
+      && all.some((e) => e.date === x.date && alike(x, e));
+  });
+
+  const writes: ((b: FirebaseFirestore.WriteBatch) => void)[] = [
+    ...fresh.map((e) => (b: FirebaseFirestore.WriteBatch) => {
+      const category = e.tx.type === 'transfer' ? e.tx.category : ruleFor(opts.rules.merchants, e.tx.merchant) || e.tx.category;
+      b.set(items.doc(e.docId), itemOf(phone, e.tx, category, { source: 'statement', date: e.date, card: opts.card ? { last4: opts.card } : null, account: opts.account }));
+    }),
+    ...updates.map((u) => (b: FirebaseFirestore.WriteBatch) => { b.update(u.ref, { type: 'transfer', category: u.tx.category, tags: [u.tx.category] }); }),
+    ...wrong.map((d) => (b: FirebaseFirestore.WriteBatch) => {
+      b.set(db.collection('money_accounts').doc(phone).collection('removed').doc(d.id), { ...d.data(), removedAt: Date.now(), why: 'balance read as amount' });
+      b.delete(d.ref);
+    }),
+  ];
+  for (const part of chunk(writes, 200)) {
+    const batch = db.batch();
+    for (const w of part) w(batch);
     await batch.commit();
   }
+  if (wrong.length) console.info(`Statement: ${wrong.length} wrong entries from an earlier reading taken out`);
   return fresh.length;
 }
 

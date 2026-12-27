@@ -24,7 +24,8 @@ export async function GET(req: Request) {
   // Passwords saved but not yet proven are tried in the background; the list shows the result on its next refresh
   const unproven = Object.values((link.statementPasswords || {}) as Record<string, { verified?: boolean }>).some((p) => p && !p.verified);
   if (unproven) after(() => verifySavedPasswords(user.phone).then(() => undefined).catch(() => undefined));
-  return NextResponse.json({ ...statementGroups(link, !user.phone.startsWith('910')), searched: Array.isArray(link.statementIndex), searchedAt: link.statementIndexAt || null, read });
+  const second = link.hasSecond ? (await db.collection('gmail_links').doc(user.phone).collection('mailboxes').doc('second').get()).data() : null;
+  return NextResponse.json({ left: Number(link.statementsLeft || 0) + Number(second?.statementsLeft || 0), ...statementGroups(link, !user.phone.startsWith('910')), searched: Array.isArray(link.statementIndex), searchedAt: link.statementIndexAt || null, read });
 }
 
 /** Body: { bank, kind: 'account' | 'card', password: string | null }. Saves the PDF password (sealed), or removes it. */
@@ -40,6 +41,12 @@ export async function POST(req: Request) {
     if (!exists) return NextResponse.json({ error: 'Connect Gmail first.' }, { status: 409 });
     await setBankCardsClosed(user.phone, bankId, body.closed !== false);
     return NextResponse.json({ ok: true, bank: bankId, closed: body.closed !== false });
+  }
+  // { more: true }: there are statements the last check didn't get to
+  if (body.more === true) {
+    const started = Date.now();
+    after(() => readInBackground(user.phone, started));
+    return NextResponse.json({ ok: true, reading: true });
   }
   // { months: 3 | 6 | 12 }: how far back statements are read (3 unless the user asks for more)
   if (body.months !== undefined) {

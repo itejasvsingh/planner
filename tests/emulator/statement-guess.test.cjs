@@ -194,3 +194,43 @@ test('asking for statements reads them even with a long history of alerts still 
   assert.ok(d.statementMsgIds.includes('s1'));
   assert.deepEqual([d.backfillUntil, d.syncedThrough], [before.backfillUntil, before.syncedThrough], 'the alerts keep their place');
 });
+
+test('amounts an earlier version took from the balance column are taken out, and only those', async () => {
+  const { importStatementRows } = jiti(path.join(__dirname, '../../lib/statementAuto.ts'));
+  const P = '919800000404';
+  const items = db.collection('planner_items');
+  const base = (x) => ({ ownerId: P, type: 'expense', title: 'Anil Mehta', category: 'Other', tags: ['Other'], splits: [], source: 'statement', ref: null, accountLast4: '2743', autoDetected: true, date: '2026-11-01', dueDate: '2026-11-01', time: null, ...x });
+  const put = async (id, x) => items.doc(id).set(base(x));
+  await put('w1', { amount: 8115.4 }); // the balance after the ₹97 payment
+  await put('w2', { amount: 8112.4, note: 'keep' }); // the same mistake, but a note was added: theirs now
+  await put('ok1', { amount: 2.05, type: 'income', title: 'Interest' }); // read right before, with other details in its id
+  await put('other', { amount: 8115.4, accountLast4: '9999' }); // another account
+  await put('sms', { amount: 8115.4, source: 'sms' }); // a real payment told by SMS
+  await put('round', { amount: 3, title: 'Round Ups' });
+  const row = (date, description, amount, type, balance) => ({ date, description, amount, type, balance, ref: null });
+  const rows = [
+    row('2026-11-01', 'Interest Cr. for 31-Oct-2026', 2.05, 'income', 8212.4),
+    row('2026-11-01', 'UPI-Debit-633511110001-ANIL MEHTA', 97, 'expense', 8115.4),
+    row('2026-11-01', 'Round ups', 3, 'expense', 8112.4),
+  ];
+  const opts = { bankId: 'slice', bankName: 'slice', at: Date.now(), creditCard: false, last4: '2743' };
+  assert.equal((await importStatementRows(P, rows, opts)).added, 1, 'only the ₹97 is new');
+  const left = Object.fromEntries((await items.where('ownerId', '==', P).get()).docs.map((d) => [d.id, d.data()]));
+  assert.deepEqual(['w1', 'w2', 'ok1', 'other', 'sms', 'round'].map((k) => !!left[k]), [false, true, true, true, true, true]);
+  assert.equal(left.round.type, 'transfer', 'round ups go to your own savings');
+  assert.equal((await db.collection('money_accounts').doc(P).collection('removed').doc('w1').get()).data().amount, 8115.4, 'a copy is kept');
+  assert.equal((await importStatementRows(P, rows, opts)).added, 0);
+});
+
+test('two banks that print no account number never take each other’s entries', async () => {
+  const { importStatementRows } = jiti(path.join(__dirname, '../../lib/statementAuto.ts'));
+  const P = '919800000405';
+  const row = (description, amount, balance) => ({ date: '2026-11-05', description, amount, type: 'expense', balance, ref: null });
+  const from = (bankId, rows) => importStatementRows(P, rows, { bankId, bankName: bankId, at: Date.now(), creditCard: false, last4: null });
+  assert.equal((await from('uco', [row('UPI/DR/633700000001/HILL SHOP', 500, 1500)])).added, 1);
+  // Another bank, the same day: the same amount to someone else, and a balance equal to the first one's amount
+  assert.equal((await from('rbl', [row('UPI/DR/633700000002/LAMP HOUSE', 500, 500)])).added, 1);
+  const all = (await db.collection('planner_items').where('ownerId', '==', P).get()).docs.map((d) => d.data().title).sort();
+  assert.deepEqual(all, ['Hill Shop', 'Lamp House']);
+  assert.equal((await from('uco', [row('UPI/DR/633700000001/HILL SHOP again', 500, 1500)])).added, 0, 'its own is recognised');
+});

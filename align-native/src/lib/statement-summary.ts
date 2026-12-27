@@ -5,7 +5,7 @@
  */
 export type StatementRecord = {
   id: string; bankId: string; bankName: string; kind: 'account' | 'card'; last4: string | null; product?: string | null;
-  state: 'ok' | 'unreadable'; /** Why it couldn't be read: a picture, or a layout Align doesn't know */ reason?: 'scan' | 'layout' | null; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
+  state: 'ok' | 'unreadable'; /** Why it couldn't be read: a picture, or nothing in it could be proved */ reason?: 'scan' | 'time' | 'layout' | null; /** Rows left out because the balance didn't prove them */ missed?: number; scanned?: boolean; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
   billFound?: boolean; bill?: { totalDue: number; minDue: number | null; dueDate: string } | null;
   /** The statement's own summary: previous balance, payments received, purchases, finance charges (kept only when they add up). */
   breakdown?: { previous?: number; payments?: number; purchases?: number; charges?: number } | null;

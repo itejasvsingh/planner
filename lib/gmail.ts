@@ -12,7 +12,7 @@ import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBi
 import { investQuery, parseInvestment } from './investParse';
 import { recordInvestment } from './investTrack';
 import { accountLast4, availableBalance, cardPaymentAmount, creditCardOf } from './accountParse';
-import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord, unreadStatementIds } from './moneyAccounts';
+import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord, openedStatementIds, statementRecords } from './moneyAccounts';
 import { logMessage } from './messageLog';
 import { istParts, plausibleDate, recordTransaction, transactionDocId } from './recordTransaction';
 import { saveUnparsed } from './unparsed';
@@ -55,7 +55,7 @@ const links = () => db.collection('gmail_links');
 export type Mailbox = 1 | 2;
 const boxRef = (phone: string, box: Mailbox) => (box === 2 ? links().doc(phone).collection('mailboxes').doc('second') : links().doc(phone));
 const MAILBOX_FIELDS = ['email', 'token', 'status', 'connectedAt', 'lastSyncAt', 'syncedThrough', 'added', 'lastError', 'parserVersion', 'backfillFrom', 'backfillUntil', 'syncingSince',
-  'billMsgIds', 'investMsgIds', 'statementMsgIds', 'statementBillIds6', 'statementTried', 'statementGuessVersion', 'statementReaderVersion', 'statementErrors'];
+  'billMsgIds', 'investMsgIds', 'statementMsgIds', 'statementBillIds6', 'statementTried', 'statementGuessVersion', 'statementReaderVersion', 'statementErrors', 'statementsLeft'];
 const isMailboxField = (key: string) => MAILBOX_FIELDS.includes(key.split('.')[0]);
 const only = (data: Record<string, any>, keep: (key: string) => boolean) => Object.fromEntries(Object.entries(data).filter(([k]) => keep(k)));
 
@@ -327,8 +327,8 @@ export async function refreshBalances(phone: string, deadline: number): Promise<
   return { status: 'ok', checked, found };
 }
 
-/** Bump when statement reading improves: statements that opened but couldn't be read are opened again. */
-const READER_VERSION = 1;
+/** Bump when statement reading improves: every statement in the window is read again (rows already saved are recognised). */
+const READER_VERSION = 2;
 
 /** Bump when alert parsing improves: the next check re-reads the last 90 days once (recording is idempotent). */
 const PARSER_VERSION = 4;
@@ -550,9 +550,10 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       // Statements read before bills were taken from the PDF itself are opened once more, only for the bill
       const billIds = new Set<string>(link.statementBillIds6 || []);
       if (link.statementReaderVersion !== READER_VERSION) {
-        for (const id of await unreadStatementIds(phone)) { done.delete(id); billIds.delete(id); }
+        for (const id of await openedStatementIds(phone)) { done.delete(id); billIds.delete(id); }
         patch.statementReaderVersion = READER_VERSION;
       }
+      const readBefore = new Set((await statementRecords(phone, 0, 500)).filter((x) => x.state === 'ok' && x.rows).map((x) => x.id));
       // A statement that hit an error (Gmail or the database hiccuped) is tried three times before it's given up on
       const errors: Record<string, number> = { ...(link.statementErrors || {}) };
       // Card or account, as the opened PDF says: corrects the list in Settings → Gmail
@@ -580,10 +581,14 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
         seenSlots.add(slot);
         return [id, first ? 0 : 1];
       }));
-      const todo = [...found.ids].sort((a, b) => rank.get(a)! - rank.get(b)!)
-        .filter((id) => (!done.has(id) || !billIds.has(id)) && !(tried[id] && passwordVersion(passwords, tried[id].bank.replace(/__card$/, '')) === tried[id].v))
-        .slice(0, Math.min(opts.statements ?? 2, budget));
-      for (const id of todo) {
+      const waiting = [...found.ids].sort((a, b) => rank.get(a)! - rank.get(b)!)
+        .filter((id) => (!done.has(id) || !billIds.has(id)) && !(tried[id] && passwordVersion(passwords, tried[id].bank.replace(/__card$/, '')) === tried[id].v));
+      const todo = waiting.slice(0, Math.min(opts.statements ?? 2, budget));
+      // The newest statement of a bank says how that bank's statements are doing, whatever order they're read in
+      const setStatus = (slot: string, s: StatementState) => { if (!status[slot] || s.at >= status[slot].at) status[slot] = s; };
+      const pictures = new Set<string>();
+      const queue = [...todo];
+      for (const id of queue) {
         if (Date.now() > deadline - 8_000) break;
         // Already read this run and it had no PDF: nothing to open
         if (readIds.has(id) && !withPdf.has(id)) { done.add(id); billIds.add(id); continue; }
@@ -607,19 +612,21 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           const emailCard = statementKind(bank.id, subject, text) === 'card';
           const pw = passwords[statementSlot(bank.id, emailCard ? 'card' : 'account')];
           const otherPw = passwords[statementSlot(bank.id, emailCard ? 'account' : 'card')];
-          let res = await readStatement(buf);
+          // Pictures take seconds a page: they come after every statement that has text
+          const how = { card: emailCard, ...(pictures.has(id) ? { ocrUntil: deadline - 10_000 } : {}) };
+          let res = await readStatement(buf, undefined, how);
           // Some banks attach a leaflet (terms, offers) before the statement itself
           for (const other of pdfs.slice(1)) {
             if (res.status !== 'unreadable') break;
             const next = await load(other);
-            const r = await readStatement(next);
+            const r = await readStatement(next, undefined, how);
             if (r.status !== 'unreadable') { buf = next; res = r; }
           }
           const locked = res.status === 'password';
           let opener: string | null = null;
           let missedNow = false;
-          if (res.status === 'password' && pw) { res = await readStatement(buf, open(pw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'card' : 'account'); }
-          if (res.status === 'password' && otherPw) { res = await readStatement(buf, open(otherPw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'account' : 'card'); }
+          if (res.status === 'password' && pw) { res = await readStatement(buf, open(pw.sealed), how); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'card' : 'account'); }
+          if (res.status === 'password' && otherPw) { res = await readStatement(buf, open(otherPw.sealed), how); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'account' : 'card'); }
           // Still locked: try the passwords this bank is likely to have made from the person's saved details
           if (res.status === 'password' && canGuess) {
             const kind = emailCard ? 'card' : 'account';
@@ -631,7 +638,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
             for (const guess of buildStatementPasswordCandidates({ bankId: bank.id, kind, hints: { ...hints, last4s } })) {
               if (Date.now() > deadline - 8_000) { outOfTime = true; break; }
               guesses++;
-              const attempt = await readStatement(buf, guess);
+              const attempt = await readStatement(buf, guess, how);
               if (attempt.status === 'password') continue;
               res = attempt;
               opener = slot;
@@ -646,6 +653,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           }
           // The password that opened it is now known to work
           if (opener && !passwords[opener]?.verified && !patch[`statementPasswords.${opener}`]) patch[`statementPasswords.${opener}.verified`] = true;
+          if (res.status === 'unreadable' && res.reason === 'scan' && !pictures.has(id)) { withPdf.set(id, msg); pictures.add(id); queue.push(id); continue; }
           const at = Number(msg.internalDate || Date.now());
           // Once open, the statement itself says whether it is a card or an account statement (and which one), which
           // beats the email's wording; a locked file can only go by the email
@@ -689,18 +697,22 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           if (res.status === 'ok') {
             const r = await importStatementRows(phone, res.rows, { bankId: bank.id, bankName: bank.name, at, creditCard, last4 });
             added += r.added;
-            status[slot] = { state: 'ok', at, msgId: id, foundAt: Date.now(), locked, added: r.added, rows: r.rows, from: r.from || '', to: r.to || '', checked: r.checked, extras: r.extras };
-            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'ok', from: r.from || null, to: r.to || null, rows: r.rows, added: r.added, at, ...billFields });
+            setStatus(slot, { state: 'ok', at, msgId: id, foundAt: Date.now(), locked, added: r.added, rows: r.rows, from: r.from || '', to: r.to || '', checked: r.checked, extras: r.extras });
+            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'ok', from: r.from || null, to: r.to || null, rows: r.rows, added: r.added, reason: null, missed: res.missed || 0, scanned: !!res.scanned, at, ...billFields });
             done.add(id);
             delete tried[id];
           } else if (res.status === 'password') {
-            status[slot] = { state: pw ? 'wrong_password' : 'needs_password', at, msgId: id, foundAt: Date.now(), ...(missedNow ? { guessedAt: Date.now() } : {}) };
+            setStatus(slot, { state: pw ? 'wrong_password' : 'needs_password', at, msgId: id, foundAt: Date.now(), ...(missedNow ? { guessedAt: Date.now() } : {}) });
             tried[id] = { bank: slot, v: passwordVersion(passwords, bank.id) };
           } else {
             const reason = 'reason' in res ? res.reason || null : null;
-            // Only the bank and the reason: nothing from the statement
-            console.warn(`Statement not readable: bank=${bank.id} kind=${creditCard ? 'card' : 'account'} reason=${reason || 'broken file'} ${'shape' in res ? res.shape || '' : ''}`);
-            status[slot] = { state: 'unreadable', at, msgId: id, foundAt: Date.now() };
+            // A picture there wasn't time for: next check, when it may have more
+            if (reason === 'time' && (errors[id] || 0) < 3) { errors[id] = (errors[id] || 0) + 1; billIds.delete(id); continue; }
+            // The bank, the reason and the page's bare layout (words, names and digits hidden)
+            console.warn(`Statement not readable: bank=${bank.id} kind=${creditCard ? 'card' : 'account'} reason=${reason || 'broken file'} ${'outline' in res ? res.outline || '' : ''}`);
+            // A card's statement read before stays as it was: only account statements could have been read wrong
+            if (creditCard && readBefore.has(id)) { done.add(id); continue; }
+            setStatus(slot, { state: 'unreadable', at, msgId: id, foundAt: Date.now() });
             await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'unreadable', reason, at, ...billFields });
             done.add(id);
           }
@@ -720,6 +732,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       if (kindOf.size && index.some((x) => kindOf.has(x.id) && kindOf.get(x.id) !== x.kind)) {
         patch.statementIndex = index.map((x) => (kindOf.has(x.id) ? { ...x, kind: kindOf.get(x.id)! } : x));
       }
+      patch.statementsLeft = waiting.filter((id) => !done.has(id) && !tried[id]).length;
       // Counts only: how far this check got
       if (todo.length) console.info(`Statements: ${todo.length} to open, ${todo.filter((id) => done.has(id)).length} finished, ${todo.filter((id) => tried[id]).length} locked, ${Object.keys(errors).length} with errors, ${Math.round((deadline - Date.now()) / 1000)} s left`);
       patch.statementTried = tried;

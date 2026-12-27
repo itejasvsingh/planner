@@ -39,7 +39,7 @@ export function parseDateCell(v: unknown): string | null {
   }
   const s = String(v ?? '').trim();
   if (!s) return null;
-  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})\b/);
   if (m) return ymd(+m[3], +m[2], +m[1]);
@@ -158,27 +158,26 @@ export function tableToRows(table: unknown[][]): StatementRow[] {
 
 // ---------------------------------------------------------------- PDF text lines
 
-const LEAD_DATE = /^\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[\s-]?[A-Za-z]{3,9}[\s,'’-]+\d{2,4}|\d{4}-\d{2}-\d{2})\b/;
+const LEAD_DATE = /^\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[\s-]?[A-Za-z]{3,9}[\s,'’-]+\d{2,4}|\d{4}[-/]\d{2}[-/]\d{2})\b/;
 // A row number before the date ("1 02/12/2026 …") and a time after it ("| 18:22")
 const ROW_NO = /^\s*\d{1,4}[.)]?\s+(?=\d{1,2}[/.\s-]?(?:\d{1,2}[/.-]|[A-Za-z]{3}))/;
 const LEAD_TIME = /^[\s|,]*\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]m)?[\s|]*/i;
 // "28 Dec", "December 4": the year comes from the statement's own dates
 const DAY_MONTH = /^\s*(?:(\d{1,2})[\s-]([A-Za-z]{3,9})|([A-Za-z]{3,9})\s(\d{1,2}))(?![\w/.:-]|\s*,?\s*(?:19|20)\d{2}\b)/;
-const MONEY = /(?:(?<![\w.])[-+]\s*)?(?:(?:₹|`|\bRs\.?|\bINR|(?<!\S)C)\s*)?(?<![\d.,])(?:-)?(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?![\d])(?:\s*\(?(?:cr|dr|CR|DR|Cr|Dr)\b\)?\.?|\s*[CD](?=\s|$))?/g;
-// Whole rupees only count with a rupee sign in front
-const WHOLE = /[-+]?\s*(?:₹|\bRs\.?|\bINR)\s*[\d,]*\d(?![\d.,]*\d)(?:\s*(?:cr|dr|CR|DR|Cr|Dr)\b)?/g;
-const STOP = /opening balance|closing balance|statement summary|total|balance (?:b\/f|c\/f|brought|carried)|page \d+ of|generated on|^\s*date\b/i;
+// Paise or commas make a number money; whole rupees only with a rupee sign ("-₹97", "₹1,408.7")
+const RUPEE = String.raw`(?:₹|${'`'}|\b[Rr][Ss]\.?|\bINR|(?<!\S)C(?=\s*\d))`;
+const MONEY = new RegExp(
+  String.raw`(?:(?<![\w.])[-+]\s*)?(?:${RUPEE}\s*-?\s*(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?|(?<![\d.,/:-])-?(?:\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+\.\d{2}))(?![\d,]*\d|\.\d|\s*%)(?:\s*\(?(?:[Cc][Rr]|[Dd][Rr])\b\)?\.?|\s*[CD](?=\s|$))?`, 'g');
+const STOP = /opening balance|closing balance|statement summary|total|balance (?:b\/f|c\/f|brought|carried)|page \d+ of|generated on|^\s*date\b|need help|customer care|grievance|helpline|toll ?free|registered office|computer generated|disclaimer|^abbreviations|all dates are|transaction overview/i;
 const ABROAD = /(?:\b(?:USD|EUR|GBP|AED|SGD|THB|AUD|CAD|JPY|CHF|HKD|MYR|SAR)\s*|[$€£]\s*)[\d,]*\d\.\d{2}\b|\b[\d,]*\d\.\d{2}\s*(?:USD|EUR|GBP|AED|SGD|THB|AUD|CAD|JPY|CHF|HKD|MYR|SAR)\b/g;
 const BROUGHT = /\bb\/f\b|brought forward|opening balance/i;
 
 type MoneyToken = { text: string; value: number; marker: 'cr' | 'dr' | null; negative: boolean };
 function moneyTokens(s: string): MoneyToken[] {
-  const read = (re: RegExp) => [...s.matchAll(re)].map(m => {
+  return [...s.matchAll(MONEY)].map(m => {
     const p = parseMoney(m[0].replace(/\s+/g, ' ').trim());
     return { text: m[0].trim(), value: p ? p.value : 0, marker: p ? p.marker : null, negative: !!p?.negative };
   }).filter(t => t.value > 0);
-  const exact = read(MONEY);
-  return exact.length ? exact : read(WHOLE);
 }
 
 /** The last day named in full anywhere in the statement: a row's "28 Dec" is in the year that ends there. */
@@ -198,7 +197,7 @@ function lastDay(lines: string[]): string | null {
 }
 
 /** `card`: a card statement, whose rows have no running balance (the last figure is the rupee amount). */
-export function linesToRows(lines: string[], opts: { card?: boolean } = {}): StatementRow[] {
+export function linesToRows(lines: string[], opts: { card?: boolean; /** Opening balances found on the page */ openings?: number[] } = {}): StatementRow[] {
   type Block = { date: string; head: string; rest: string[] };
   type Lead = { date: string; rest: string } | null;
   const full = (line: string): Lead => {
@@ -251,8 +250,12 @@ export function linesToRows(lines: string[], opts: { card?: boolean } = {}): Sta
     if (!tokens.length) continue;
     if (BROUGHT.test(head)) { prev = tokens[tokens.length - 1].value; continue; }
     const withBalance = !opts.card && tokens.length >= 2;
-    const amountTok = withBalance ? tokens[tokens.length - 2] : tokens[tokens.length - 1];
     const balTok = withBalance ? tokens[tokens.length - 1] : null;
+    // Between a withdrawal, a deposit and stray figures in the details, the one that leads to the new balance
+    const after = balTok ? (balTok.marker === 'dr' || balTok.negative ? -balTok.value : balTok.value) : 0;
+    const starts = prev != null ? [prev] : opts.openings || [];
+    const fits = withBalance ? tokens.slice(0, -1).find(t => starts.some(p => Math.abs(p - t.value - after) < 0.011 || Math.abs(p + t.value - after) < 0.011)) : undefined;
+    const amountTok = fits || (withBalance ? tokens[tokens.length - 2] : tokens[tokens.length - 1]);
     const amount = amountTok.value;
     const balance = balTok ? (balTok.marker === 'dr' || balTok.negative ? -balTok.value : balTok.value) : null;
 
@@ -447,7 +450,7 @@ export function upright(raw: RawText[], page: number): PdfItem[] {
 }
 
 /** Rows of fragments on one baseline (cells of a row can sit a little higher or lower), top to bottom, left to right. */
-function baselines(all: PdfItem[], slack: number): PdfItem[][] {
+export function baselines(all: PdfItem[], slack: number): PdfItem[][] {
   const out: PdfItem[][] = [];
   for (const page of [...new Set(all.map(it => it.page))].sort((a, b) => a - b)) {
     let row: PdfItem[] = [];
@@ -476,7 +479,7 @@ export function linesFromItems(all: PdfItem[], slack = 3): string[] {
 }
 
 /** Cells put back together, for PDFs that place every word or letter on its own. */
-function joinedCells(all: PdfItem[], slack: number): PdfItem[] {
+export function joinedCells(all: PdfItem[], slack: number): PdfItem[] {
   const out: PdfItem[] = [];
   for (const row of baselines(all, slack)) {
     let cell: PdfItem | null = null;
@@ -495,47 +498,6 @@ function joinedCells(all: PdfItem[], slack: number): PdfItem[] {
   return out;
 }
 
-/** How believable a reading is: how many rows, and whether each running balance follows from the one before. */
-function believable(rows: StatementRow[]): number {
-  let follows = 0;
-  let checked = 0;
-  for (let i = 1; i < rows.length; i++) {
-    const [a, b] = [rows[i - 1].balance, rows[i].balance];
-    if (a == null || b == null) continue;
-    checked++;
-    if (Math.abs(a + (rows[i].type === 'income' ? 1 : -1) * rows[i].amount - b) < 0.011) follows++;
-  }
-  return rows.length * (checked ? 0.3 + 0.7 * (follows / checked) : 0.65);
-}
-
-const NOTHING = /\bno (?:transactions?|activity|records?)\b(?! (?:fees?|charges?|limit))|\b(?:not|n't) (?:have|had|made|find|found) any transactions?\b/i;
-
-/**
- * Every transaction in a statement PDF, from its text and where it sits on the page. Read as a table (cells that wrap,
- * separate withdrawal and deposit columns) and as plain lines (no usable header), keeping whichever holds together.
- * `empty`: it's a statement, for a time with no transactions.
- */
-export function readRows(items: PdfItem[]): { rows: StatementRow[]; lines: string[]; empty: boolean } {
-  const lines = linesFromItems(items);
-  const text = lines.join('\n');
-  const card = kindFromPdf(text) === 'card';
-  let rows: StatementRow[] = [];
-  const consider = (found: StatementRow[]) => { if (believable(found) > believable(rows) + 0.01) rows = found; };
-  // Words or letters placed one by one, and cells of a row that aren't quite level
-  const loose = [3, 5].map((slack) => ({ cells: joinedCells(items, slack), slack }));
-  const tables = () => { consider(itemsToRows(items)); for (const l of loose) consider(itemsToRows(l.cells)); };
-  const plain = () => { for (const l of [...loose].reverse()) consider(linesToRows(linesFromItems(l.cells, l.slack), { card })); consider(linesToRows(lines, { card })); };
-  // Of equals the first is kept. A card has no balance to check by, and its lines carry the Dr/Cr mark beside the amount
-  if (card) { plain(); tables(); } else { tables(); plain(); }
-  if (rows.length) return { rows, lines, empty: false };
-  const amount = (label: string) => {
-    const m = text.match(new RegExp(`${label} balance[^\\d\\n]*((?:\\d{1,3}(?:,\\d{2,3})+|\\d+)\\.\\d{2})`, 'i'));
-    return m ? parseFloat(m[1].replace(/,/g, '')) : null;
-  };
-  const [from, to] = [amount('opening'), amount('closing')];
-  return { rows, lines, empty: /statement/i.test(text) && (NOTHING.test(text) || (from !== null && from === to)) };
-}
-
 // ---------------------------------------------------------------- names
 
 const CODES = new Set([
@@ -543,6 +505,7 @@ const CODES = new Set([
   'to', 'by', 'transfer', 'trf', 'payment', 'pay', 'paid', 'sent', 'using', 'via', 'na', 'null', 'pvt', 'ltd', 'txn', 'ref', 'no', 'upiintent',
   'collect', 'request', 'debit', 'credit', 'card', 'a', 'c', 'd', 'tpt', 'fund', 'funds', 'vps', 'vpa', 'sbin', 'hdfc', 'icici', 'axis', 'kotak',
   'yesb', 'utib', 'mmt', 'bbps', 'si', 'kkbk', 'icic', 'pytm', 'ybl', 'okaxis', 'okhdfcbank', 'oksbi', 'okicici', 'paytm', 'phonepe', 'gpay', 'bank', 'others',
+  'wdl', 'tfr', 'dep', 'in', 'out', 'inw', 'inward', 'outward', 'upiout', 'upiin', 'upiar', 'upiab', 'mmt', 'inf', 'inft', 'tpt', 'ft', 'pur', 'pcd', 'ips', 'vin', 'vsi', 'mbk', 'xfer', 'inet', 'p2v', 'int', 'cms', 'bulk', 'posting',
 ]);
 
 const title = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, ch => ch.toUpperCase());
@@ -557,14 +520,18 @@ export function cleanNarration(desc: string): string {
     const who = d.match(/(?:neft|imps|rtgs)[^a-z]*(?:cr)?[-/ ]+(?:[A-Z]{4}0[A-Z0-9]{6}[-/ ]+)?([A-Za-z][A-Za-z .&]{2,30})/i);
     return who ? `Salary · ${title(who[1].trim())}` : 'Salary';
   }
-  const parts = d.split(/[/|\\]+|\s+-\s+|-(?=[A-Za-z0-9])/);
+  const parts = d.split(/[/|\\_*]+|\s+-\s+|-(?=[\sA-Za-z0-9]|$)/);
   for (const part of parts) {
     const words = part
       .split(/\s+/)
-      .filter(w => w && !w.includes('@') && !/\d{4,}/.test(w) && !/x{2,}/i.test(w) && !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(w) && !CODES.has(w.toLowerCase().replace(/[^a-z0-9]/g, '')));
+      .filter(w => w && !w.includes('@') && !/\d{4,}/.test(w) && !/x{2,}/i.test(w) && !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(w) && !/^[A-Z]{1,5}\d{3,}$/i.test(w) && !/^\d+(?::\d+)*$/.test(w) && !CODES.has(w.toLowerCase().replace(/[^a-z0-9]/g, '')));
     const name = words.join(' ').replace(/[^\w &.'-]/g, '').replace(/\s+(?:in|ind)$/i, '').trim();
     if (name.length >= 2 && /[a-z]{2}/i.test(name)) return title(name).slice(0, 40).trim();
   }
+  // Nobody named: the UPI address says who ("shop@ybl")
+  const upi = d.match(/([a-z][\w.-]{1,40})@[a-z]{2,}/i)?.[1];
+  if (upi) return title(upi.replace(/[._-]+/g, ' ').replace(/\s*\d{4,}\s*/g, ' ').trim()).slice(0, 40) || 'UPI payment';
+  if (/^(?:upi|imps|neft|rtgs)\b/i.test(d) && !/[a-z]{5}/i.test(d.replace(/\b(?:debit|credit|inward|outward)\b/gi, ''))) return /^upi/i.test(d) ? 'UPI payment' : 'Bank transfer';
   return d.slice(0, 40) || 'Transaction';
 }
 

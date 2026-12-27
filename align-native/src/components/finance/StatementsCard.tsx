@@ -96,6 +96,11 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
     const check = checks.find(k => k.slot === slot);
     return (
       <View style={{ gap: 12, paddingTop: 10 }}>
+        {rec.missed ? (
+          <Text style={{ color: c.warning, fontSize: 12, lineHeight: 17 }}>
+            {rec.missed === 1 ? '1 transaction' : `${rec.missed} transactions`} couldn’t be checked against the balance and {rec.missed === 1 ? 'was' : 'were'} left out. Compare with the PDF.
+          </Text>
+        ) : null}
         {rec.kind === 'card' && newest && (card && card.dueDate ? (
           <View style={[styles.due, { backgroundColor: card.status === 'paid' || billLeft <= 0 ? c.incomeSoft : card.status === 'overdue' ? c.expenseSoft : card.daysLeft !== null && card.daysLeft <= 3 ? c.warningSoft : c.accentSoft }]}>
             <View style={{ flex: 1 }}>
@@ -214,8 +219,8 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
               <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{r.bankName}{r.last4 ? ` ••${r.last4}` : ''}</Text>
               <Text style={{ color: r.state === 'ok' ? c.textTertiary : c.expense, fontSize: 12, lineHeight: 17 }}>
                 {r.state === 'ok' ? `No transactions · ${shortDay(new Date(r.at + 19800000).toISOString().slice(0, 10))}`
-                  : r.reason === 'scan' ? 'This PDF is a picture with no text to read. Download the CSV or Excel from your bank and import it.'
-                    : 'Opened, but couldn’t read this statement’s layout yet'}
+                  : r.reason === 'scan' ? 'This PDF is a picture that couldn’t be made out. Download the CSV or Excel from your bank and import it.'
+                    : 'Opened, but its amounts couldn’t be checked against the balance, so nothing was added'}
               </Text>
             </View>
           </View>

@@ -8,7 +8,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { whenSignedIn } from '@/lib/firebase';
 import { Radius } from '@/constants/theme';
 import {
-  gmailCloseBankCards, gmailFindStatements, gmailRetryStatements, gmailSetStatementMonths, gmailSetStatementPassword, gmailStatements,
+  gmailCloseBankCards, gmailFindStatements, gmailReadMore, gmailRetryStatements, gmailSetStatementMonths, gmailSetStatementPassword, gmailStatements,
   type StatementGroup, type StatementKind, type StatementLists,
 } from '@/lib/gmail-connect';
 
@@ -66,6 +66,19 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
   // While statements are read in the background, refresh the lists a couple of times
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  // A check has about a minute; when statements are left over, ask for another until they're done (a few times at most)
+  const rounds = useRef(0);
+  const goOn = () => {
+    gmailStatements().then((l) => {
+      setLists(l);
+      onChanged?.();
+      if (!l.left || rounds.current >= 6) { setNote(l.left ? `${l.left} more to read; they continue later.` : 'All your statements have been read.'); return; }
+      rounds.current += 1;
+      setNote(`Reading your statements: ${l.left} to go. You can leave this page.`);
+      void gmailReadMore().catch(() => {});
+      timers.current.push(setTimeout(goOn, 62_000));
+    }).catch(() => {});
+  };
   const refreshSoon = () => {
     timers.current.forEach(clearTimeout);
     timers.current = [20_000, 50_000].map(ms => setTimeout(load, ms));
@@ -80,8 +93,10 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
       else {
         setLists(r);
         if (r.reading) {
-          setNote('Reading new statements in the background; this list updates in about a minute.');
+          setNote('Reading your statements in the background; this list updates in about a minute.');
           refreshSoon();
+          rounds.current = 0;
+          timers.current.push(setTimeout(goOn, 58_000));
         }
       }
     } catch (e) {

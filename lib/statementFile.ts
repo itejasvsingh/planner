@@ -1,11 +1,19 @@
 import * as XLSX from 'xlsx';
 import { getDocumentProxy } from 'unpdf';
-import { readRows, summaryFromItems, upright, tableToRows, type PdfItem, type RawText, type StatementRow } from './statementParse';
+import { outline, readRows, type Reading } from './statementLedger';
+import { recognisePages } from './statementOcr';
+import { summaryFromItems, upright, tableToRows, type PdfItem, type RawText, type StatementRow } from './statementParse';
 
 export type ReadResult =
-  | { status: 'ok'; /** Empty: a statement for a time with no transactions */ rows: StatementRow[]; text?: string }
+  | { status: 'ok'; /** Empty: a statement for a time with no transactions */ rows: StatementRow[]; text?: string; /** Rows seen but not proved by the balance, so left out */ missed?: number; /** Read from a picture */ scanned?: boolean }
   | { status: 'password'; incorrect: boolean }
-  | { status: 'unreadable'; message: string; text?: string; /** 'scan': a picture with no text; 'layout': text, but no transactions recognised */ reason?: 'scan' | 'layout'; /** Counts only, for the log: how many lines, with a date, with an amount */ shape?: string };
+  | {
+    status: 'unreadable'; message: string; text?: string;
+    /** 'scan': a picture that couldn't be read; 'time': a picture, not reached yet; 'layout': nothing in it could be proved */
+    reason?: 'scan' | 'time' | 'layout';
+    /** For the log: how the page is laid out, with every name, word and digit hidden */
+    outline?: string;
+  };
 
 /** Positioned text of a PDF. */
 async function pdfItems(data: Uint8Array, password?: string): Promise<PdfItem[]> {
@@ -20,10 +28,17 @@ async function pdfItems(data: Uint8Array, password?: string): Promise<PdfItem[]>
   return items;
 }
 
-const shapeOf = (items: PdfItem[], lines: string[]) => {
-  const count = (re: RegExp) => lines.filter((l) => re.test(l)).length;
-  return `pieces=${items.length} lines=${lines.length} dated=${count(/\b\d{1,2}[\s/.-](?:\d{1,2}|[A-Za-z]{3,9})\b/)} priced=${count(/\d\.\d{2}\b/)}`;
-};
+function asResult(items: PdfItem[], read: Reading): Extract<ReadResult, { status: 'ok' | 'unreadable' }> {
+  // The summary boxes (total due, minimum, due date) read by position come first, so they're found before stray numbers
+  const summary = summaryFromItems(items);
+  const text = (summary ? `${summary}\n` : '') + read.lines.join('\n');
+  if (text.replace(/\s/g, '').length < 40) {
+    return { status: 'unreadable', reason: 'scan', message: 'This PDF is a picture whose text couldn’t be read. Download the statement as Excel or CSV from your bank instead.' };
+  }
+  const rows = withoutBalanceLines(read.rows);
+  if (rows.length || read.empty) return { status: 'ok', rows, text, missed: read.card ? 0 : Math.max(0, read.total - read.rows.length) };
+  return { status: 'unreadable', reason: 'layout', outline: outline(read.lines), message: 'The transactions in this PDF couldn’t be read for certain, so none were added.', text };
+}
 
 /** "Opening balance", "Closing balance", "B/F" lines state a balance; they aren't transactions. */
 function withoutBalanceLines(rows: StatementRow[]) {
@@ -42,7 +57,8 @@ export async function isLockedPdf(buf: Buffer): Promise<boolean | null> {
 }
 
 /** Reads a statement file (PDF, XLSX, XLS, CSV or the HTML-as-.xls some banks send) into transactions. */
-export async function readStatement(buf: Buffer, password?: string): Promise<ReadResult> {
+/** `ocrUntil`: a statement that is only a picture may be read with text recognition until then (it takes seconds a page). */
+export async function readStatement(buf: Buffer, password?: string, opts: { ocrUntil?: number; /** The email said it's a credit card's */ card?: boolean } = {}): Promise<ReadResult> {
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-') {
     let items: PdfItem[];
     try {
@@ -52,15 +68,22 @@ export async function readStatement(buf: Buffer, password?: string): Promise<Rea
       if (err?.name === 'PasswordException') return { status: 'password', incorrect: err.code === 2 };
       return { status: 'unreadable', message: 'This PDF could not be opened.' };
     }
-    // The summary boxes (total due, minimum, due date) read by position come first, so they're found before stray numbers
-    const summary = summaryFromItems(items);
-    const read = readRows(items);
-    const text = (summary ? `${summary}\n` : '') + read.lines.join('\n');
-    if (text.replace(/\s/g, '').length < 40) {
-      return { status: 'unreadable', reason: 'scan', message: 'This PDF looks like a scanned image. Download the statement as Excel or CSV from your bank instead.' };
+    const typed = asResult(items, readRows(items, { card: opts.card }));
+    if (typed.status === 'ok') return typed;
+    // A picture, or letters stored under the wrong codes, so that not one date or amount can be seen in all that text
+    const legible = /\d{1,2}[\s/.-](?:\d{1,2}|[A-Za-z]{3,9})[\s/.,'’-]+\d{2,4}/.test(typed.text || '') && /\d[.,]\d/.test(typed.text || '');
+    if (typed.reason !== 'scan') { if (legible) return typed; typed.reason = 'scan'; }
+    if (!opts.ocrUntil) return typed;
+    try {
+      const seen = await recognisePages(buf, password, opts.ocrUntil);
+      if (!seen) return { ...typed, reason: 'time' };
+      if (seen === 'long') return typed;
+      const read = asResult(seen, readRows(seen, { scanned: true, card: opts.card }));
+      return read.status === 'ok' ? { ...read, scanned: true } : { ...read, reason: 'scan' };
+    } catch (e) {
+      console.warn('Text recognition failed:', (e as Error).message.slice(0, 200));
+      return typed;
     }
-    const rows = withoutBalanceLines(read.rows);
-    return rows.length || read.empty ? { status: 'ok', rows, text } : { status: 'unreadable', reason: 'layout', shape: shapeOf(items, read.lines), message: 'No transactions found in this PDF.', text };
   }
 
   let wb: XLSX.WorkBook;

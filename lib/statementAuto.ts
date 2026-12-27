@@ -112,7 +112,7 @@ export async function importStatementRows(
     const merchant = cleanNarration(r.description) || r.description.slice(0, 40);
     return { tx: { type: r.type, amount: r.amount, merchant, category: guessCategory(`${merchant} ${r.description}`, r.type), ref: r.ref, date: r.date, time: null }, date: r.date, docId: ids[i], text: r.description };
   });
-  const added = await recordStatement(phone, entries, { rules, card: opts.creditCard ? opts.last4 : null, account: opts.creditCard ? null : opts.last4 });
+  const added = await recordStatement(phone, entries, { rules, card: opts.creditCard ? opts.last4 : null, account: opts.creditCard ? null : opts.last4, balances: rows.filter((r) => r.balance !== null).map((r) => ({ date: r.date, balance: r.balance! })) });
   // Check: payments alerts recorded for this account/card in the statement's period that the statement
   // doesn't have (a duplicate, a mistake, or another account): listed for the user to look at
   const dates = keep.map((r) => r.date).sort();
