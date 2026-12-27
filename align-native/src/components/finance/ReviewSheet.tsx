@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
+import { clock } from '@/lib/dates';
 import { Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Flag } from '@/lib/suspicious';
@@ -12,7 +13,7 @@ import type { PlannerItem } from '@/lib/planner-item';
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const when = (t: PlannerItem) => {
   const d = t.date ? new Date(`${t.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
-  return [d, t.time || '', t.cardLast4 ? `card ••${t.cardLast4}` : '', t.source ? `from ${t.source === 'gmail' ? 'Gmail' : t.source === 'sms' ? 'SMS' : t.source}` : ''].filter(Boolean).join(' · ');
+  return [d, clock(t.time), t.cardLast4 ? `card ••${t.cardLast4}` : '', t.source ? `from ${t.source === 'gmail' ? 'Gmail' : t.source === 'sms' ? 'SMS' : t.source}` : ''].filter(Boolean).join(' · ');
 };
 
 /** What to do about a payment you didn't make (India). */

@@ -4,7 +4,6 @@ import SuspiciousWatcher from '@/components/SuspiciousWatcher';
 import BuyWatcher from '@/components/BuyWatcher';
 import StatementWatcher from '@/components/StatementWatcher';
 import SyncPrompt from '@/components/SyncPrompt';
-import SideMenu from '@/components/SideMenu';
 import QuickAddBar from '@/components/QuickAddBar';
 import { Colors, TabBarHeight, tabBarBottomPadding } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -70,11 +69,13 @@ export default function TabsLayout() {
             marginTop: 2,
             lineHeight: 13,
           },
-          tabBarBackground: () => (
+          // Android's blur lets the list show through the labels, so the bar is solid there
+          tabBarBackground: Platform.OS === 'android' ? undefined : () => (
             <BlurView tint={isDark ? 'dark' : 'light'} intensity={90} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
           ),
           tabBarStyle: {
-            backgroundColor: 'transparent',
+            backgroundColor: Platform.OS === 'android' ? c.backgroundElement : 'transparent',
+            elevation: 0,
             borderTopWidth: 1,
             borderTopColor: c.border,
             position: 'absolute' as const,
@@ -136,7 +137,8 @@ export default function TabsLayout() {
       <BuyWatcher />
       <StatementWatcher />
       <SyncPrompt />
-      <SideMenu />
+      {/* Lists scroll under the clock otherwise */}
+      {Platform.OS !== 'web' && <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: c.background }} />}
     </>
   );
 }

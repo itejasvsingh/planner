@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Linking, Modal, Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebSafeAreaInsets } from '@/lib/webSafeArea';
@@ -177,7 +177,7 @@ function BuySheet({ item, onClose, onSave, onDelete }: { item: BuyItem | null; o
 
   return (
     <Modal visible={!!item} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
         <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 32, gap: 12, maxHeight: '90%' }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
             <Text style={{ color: c.text, fontSize: 19, fontWeight: '700' }}>Edit item</Text>
@@ -233,7 +233,7 @@ function BuySheet({ item, onClose, onSave, onDelete }: { item: BuyItem | null; o
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

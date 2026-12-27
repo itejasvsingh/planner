@@ -32,15 +32,13 @@ export default function SegmentedControl({ tabs, activeTab, onTabChange }: Segme
                         accessibilityState={{ selected: isActive }}
                         onPress={() => onTabChange(tab)}
                         style={[
-                            { flex: 1, paddingVertical: 7, alignItems: 'center', borderRadius: Radius.sm, borderWidth: 1, borderColor: 'transparent' },
+                            { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: Radius.sm, borderWidth: 1, borderColor: 'transparent' },
                             isActive && { backgroundColor: c.accentFill, borderColor: c.accentFill }
                         ]}
                     >
                         <Text style={{ 
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: '600',
-                            letterSpacing: 0.5,
-                            textTransform: 'uppercase',
                             color: isActive ? c.onAccent : c.textSecondary
                         }}>
                             {tab}

@@ -20,7 +20,7 @@ import FriendsCard from '@/components/finance/FriendsCard';
 import ReviewSheet from '@/components/finance/ReviewSheet';
 import CategoryPicker from '@/components/CategoryPicker';
 import { findSuspicious } from '@/lib/suspicious';
-import { todayKey } from '@/lib/dates';
+import { clock, todayKey } from '@/lib/dates';
 import NinetyDayView from '@/components/finance/NinetyDayView';
 import { savePlace } from '@/lib/places-store';
 import { spotCentre, type Spot } from '@/lib/places';
@@ -65,15 +65,7 @@ function formatDateHeader(dateStr: string) {
     if (d.toDateString() === today.toDateString()) return 'Today';
     if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
     
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
-}
-
-/** "13:06" → "1:06 PM" */
-function formatTime(hhmm?: string | null) {
-    const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
-    if (!m) return '';
-    const h = Number(m[1]);
-    return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+    return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 
 const SOURCE_LABEL: Record<string, string> = { sms: 'SMS', email: 'Email', gmail: 'Email', statement: 'Statement' };
@@ -132,9 +124,6 @@ export default function FinanceScreen() {
     const [placeFilter, setPlaceFilter] = useState<string | null>(null);
     const [flagFilters, setFlagFilters] = useState<Set<FlagFilter>>(new Set());
     const toggleFlag = (f: FlagFilter) => setFlagFilters(prev => { const next = new Set(prev); if (next.has(f)) next.delete(f); else next.add(f); return next; });
-    // Merchant being renamed in the list
-    const [renamingId, setRenamingId] = useState<string | null>(null);
-    const [renameText, setRenameText] = useState('');
     const nameOf = (i: { category?: string; type?: string }) => resolveCategory(i.category, kindForType(i.type), categoryConfig).name;
     const payday = limits?.payday || 1;
     
@@ -257,12 +246,6 @@ export default function FinanceScreen() {
             await Share.share({ message: csv, title: 'Align transactions' });
         }
     };
-    const commitRename = (item: any) => {
-        const t = renameText.trim();
-        setRenamingId(null);
-        if (!t || t === item.title) return;
-        void updateItem(item.id, { title: t });
-    };
     const listTotal = listItems.reduce((sum, i) => sum + (leftOutOfFlow(i) ? 0 : i.type === 'expense' ? -amountOf(i) : amountOf(i)), 0);
 
     // Group transactions by date
@@ -347,7 +330,6 @@ export default function FinanceScreen() {
     };
 
     const spentShare = totalEarned > 0 ? Math.min(1, totalSpent / totalEarned) : 0;
-    const cycleLabel = `${cycleStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${new Date(cycleEnd.getTime() - 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 
     return (
         <>
@@ -361,7 +343,6 @@ export default function FinanceScreen() {
             >
                 <ScreenHeader
                     title="Money"
-                    subtitle={`Salary cycle · ${cycleLabel}`}
                     actions={
                         <>
                             <HeaderButton label="Import statement" onPress={() => router.push('/settings/import')}>
@@ -681,7 +662,7 @@ export default function FinanceScreen() {
                                         const Icon = category.icon;
                                         const tint = tintColors(category.tint, theme.isDark);
                                         return (
-                                          <SwipeRow key={item.id} enabled={!selecting && renamingId !== item.id} background={c.backgroundElement}
+                                          <SwipeRow key={item.id} enabled={!selecting} background={c.backgroundElement}
                                             rightLabel={item.bookmarked ? 'Remove bookmark' : 'Bookmark'} rightColor={c.accent} onRight={() => void updateItem(item.id, { bookmarked: !item.bookmarked })}
                                             deleteColor={c.expenseFill} onDelete={() => void deleteItem(item.id)}>
                                             <Pressable
@@ -700,39 +681,16 @@ export default function FinanceScreen() {
                                                     {selectedIds.has(item.id) ? <Check color={c.onAccent} size={18} strokeWidth={3} /> : <Icon color={tint.fg} size={18} />}
                                                 </View>
                                                 <View style={{ flex: 1 }}>
-                                                    {renamingId === item.id ? (
-                                                        <TextInput
-                                                            accessibilityLabel="Rename merchant"
-                                                            value={renameText}
-                                                            onChangeText={setRenameText}
-                                                            autoFocus
-                                                            selectTextOnFocus
-                                                            returnKeyType="done"
-                                                            onSubmitEditing={() => commitRename(item)}
-                                                            onBlur={() => commitRename(item)}
-                                                            onKeyPress={(e: any) => { if (e.nativeEvent?.key === 'Escape') setRenamingId(null); }}
-                                                            style={[Type.body, { color: c.text, fontWeight: '600', borderBottomWidth: 1, borderBottomColor: c.accent, paddingVertical: 0 }]}
-                                                        />
-                                                    ) : (
                                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                                            <Pressable
-                                                                accessibilityRole="menuitem"
-                                                                accessibilityLabel={`Rename ${item.title}`}
-                                                                disabled={selecting}
-                                                                onPress={() => { setRenameText(item.title || ''); setRenamingId(item.id); }}
-                                                                style={{ flexShrink: 1 }}
-                                                            >
-                                                                <Text style={[Type.body, { color: c.text, fontWeight: '600' }]} numberOfLines={1}>{item.title}</Text>
-                                                            </Pressable>
+                                                            <Text style={[Type.body, { color: c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>{item.title}</Text>
                                                             {item.bookmarked && (
                                                                 <Pressable accessibilityRole="menuitem" accessibilityLabel="Remove bookmark" hitSlop={8} onPress={() => void updateItem(item.id, { bookmarked: false })}>
                                                                     <Bookmark color={c.accent} fill={c.accent} size={14} />
                                                                 </Pressable>
                                                             )}
                                                         </View>
-                                                    )}
                                                     <Text style={[Type.caption, { color: c.textTertiary, marginTop: 2 }]} numberOfLines={1}>
-                                                        {(showLabels ? [category.name, splitLabel(item), item.cardLast4 ? (cardNameMap.get(item.cardLast4) || `••${item.cardLast4}`) : null, item.placeName || null, formatTime(item.time), item.autoDetected ? SOURCE_LABEL[item.source] || 'Auto' : '', item.refundOf ? 'Refund' : '', item.refunded > 0 ? `₹${item.refunded} refunded` : ''] : [category.name, formatTime(item.time)]).filter(Boolean).join(' · ')}
+                                                        {(showLabels ? [category.name, splitLabel(item), item.cardLast4 ? (cardNameMap.get(item.cardLast4) || `••${item.cardLast4}`) : null, item.placeName || null, clock(item.time), item.autoDetected ? SOURCE_LABEL[item.source] || 'Auto' : '', item.refundOf ? 'Refund' : '', item.refunded > 0 ? `₹${item.refunded} refunded` : ''] : [category.name, clock(item.time)]).filter(Boolean).join(' · ')}
                                                     </Text>
                                                     {showLabels && (item.note || item.tags?.length) ? <Text style={[Type.caption, { color: c.textSecondary, marginTop: 1 }]} numberOfLines={1}>{[item.note, ...(item.tags || []).map((x: string) => `#${x}`)].filter(Boolean).join(' · ')}</Text> : null}
                                                 </View>

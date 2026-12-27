@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebSafeAreaInsets } from '@/lib/webSafeArea';
 import { CloudOff, RefreshCw, UserRound } from 'lucide-react-native';
 import { usePhone } from '@/lib/phone-context';
-import { setSideMenuOpen } from '@/lib/side-menu-state';
+import { useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/use-theme';
 import { Radius, Type } from '@/constants/theme';
 import { triggerHaptic } from '@/lib/haptics';
@@ -48,13 +48,14 @@ export function HeaderButton({
   );
 }
 
-/** Avatar button that opens the side menu. */
+/** Avatar button that opens Settings (account, appearance, imports, log out). */
 function ProfileButton() {
   const c = useTheme();
   const { firebaseUser } = usePhone();
+  const router = useRouter();
   const initial = (firebaseUser?.displayName || firebaseUser?.email || '').trim().charAt(0).toUpperCase();
   return (
-    <HeaderButton label="Open menu" onPress={() => setSideMenuOpen(true)}>
+    <HeaderButton label="Settings" onPress={() => router.push('/settings')}>
       {initial
         ? <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>{initial}</Text>
         : <UserRound color={c.text} size={19} />}
@@ -87,7 +88,7 @@ function SyncStatus() {
   );
 }
 
-/** Shared header for the main tabs: profile button + actions row, then a large title and subtitle. */
+/** Shared header for the main tabs: title, actions and the account button on one row, then an optional subtitle. */
 export default function ScreenHeader({
   title,
   subtitle,
@@ -104,30 +105,32 @@ export default function ScreenHeader({
   const c = useTheme();
   const insets = useSafeAreaInsets();
   const webTop = useWebSafeAreaInsets().top;
-  const topPadding = Platform.OS === 'web' ? Math.max(insets.top, webTop) + 10 : Math.max(insets.top, 52);
+  const topPadding = Platform.OS === 'web' ? Math.max(insets.top, webTop) + 10 : insets.top + 8;
 
   return (
     <View style={[styles.wrap, { paddingTop: topPadding }]}>
       <View style={styles.bar}>
-        <ProfileButton />
-        <SyncStatus />
-        <View style={styles.actions}>{actions}</View>
-      </View>
-      <View style={styles.titleRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={[Type.displayLg, { color: c.text }]} numberOfLines={1}>
-            {title}
-          </Text>
-          {!!subtitle && <Text style={[styles.subtitle, { color: c.textSecondary }]}>{subtitle}</Text>}
+        <Text accessibilityRole="header" style={[Type.display, { color: c.text, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+          {title}
+        </Text>
+        <View style={styles.actions}>
+          {actions}
+          <ProfileButton />
         </View>
-        {aside}
       </View>
+      <SyncStatus />
+      {!!(subtitle || aside) && (
+        <View style={styles.titleRow}>
+          <Text style={[styles.subtitle, { color: c.textSecondary }]}>{subtitle}</Text>
+          {aside}
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sync: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.pill },
+  sync: { alignSelf: 'flex-start', marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.pill },
   wrap: {
     width: '100%',
     maxWidth: 720,
@@ -138,8 +141,8 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
+    gap: 12,
+    minHeight: 44,
   },
   actions: {
     flexDirection: 'row',
@@ -162,6 +165,6 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 14,
     fontWeight: '500',
-    marginTop: 2,
+    flex: 1,
   },
 });

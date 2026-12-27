@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState } from 'react';
-import { View, StyleSheet, Modal, KeyboardAvoidingView, Platform, Animated } from 'react-native';
+import { View, StyleSheet, Modal, KeyboardAvoidingView, Animated } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { X } from 'lucide-react-native';
@@ -55,7 +55,7 @@ export default function SplitEditorModal({ visible, onClose, expense }: SplitEdi
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView 
         style={[styles.overlay, { justifyContent: 'flex-end' }]} 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         

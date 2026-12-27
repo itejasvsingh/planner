@@ -31,12 +31,11 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 export default function WhatsAppSettingsScreen() {
   const theme = useTheme();
   const { phone } = usePhone();
-  const [dailySummaryEnabled, setDailySummaryEnabled] = useState(true);
+  const [dailySummaryEnabled, setDailySummaryEnabled] = useState(false);
   const [dailySummaryTime, setDailySummaryTime] = useState('22:00');
   const [isTimePickerOpen, setIsTimePickerOpen] = useState(false);
   const [reminderTiming, setReminderTiming] = useState<'exact' | '1h_before' | 'both'>('exact');
   const [isReminderPickerOpen, setIsReminderPickerOpen] = useState(false);
-  const [autoPushEnabled, setAutoPushEnabled] = useState(false);
 
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testStatus, setTestStatus] = useState<string | null>(null);
@@ -57,7 +56,6 @@ export default function WhatsAppSettingsScreen() {
       }
     });
     getItem(`align_auto_push_${phone}`).then(val => {
-      if (val !== null) setAutoPushEnabled(val === 'true');
     });
 
     const unsubscribe = onSnapshot(
@@ -76,10 +74,6 @@ export default function WhatsAppSettingsScreen() {
           if (data?.whatsappReminderTiming) {
             setReminderTiming(data.whatsappReminderTiming);
             setItem(`align_reminder_timing_${phone}`, data.whatsappReminderTiming);
-          }
-          if (typeof data?.autoPushEnabled === 'boolean') {
-            setAutoPushEnabled(data.autoPushEnabled);
-            setItem(`align_auto_push_${phone}`, String(data.autoPushEnabled));
           }
         }
       },
@@ -117,22 +111,6 @@ export default function WhatsAppSettingsScreen() {
     }
   };
 
-  const handleToggleAutoPush = async () => {
-    triggerHaptic('light');
-    const next = !autoPushEnabled;
-    setAutoPushEnabled(next);
-    if (phone) {
-      await setItem(`align_auto_push_${phone}`, String(next));
-      try {
-        await Promise.all([
-          setDoc(doc(db, 'planner_settings', `preferences_${phone}`), { autoPushEnabled: next }, { merge: true }),
-          setDoc(doc(db, 'user_sessions', phone), { autoPushEnabled: next }, { merge: true }),
-        ]);
-      } catch (e) {
-        console.warn('Error saving autoPush in whatsapp settings:', e);
-      }
-    }
-  };
 
   const handleChangeReminderTiming = async (timing: 'exact' | '1h_before' | 'both') => {
     setReminderTiming(timing);
@@ -196,12 +174,12 @@ export default function WhatsAppSettingsScreen() {
             <View style={styles.rowContent}>
               <Text style={[styles.rowTitle, { color: theme.text, fontWeight: '600' }]}>{formatPhone(phone) || 'Active Session'}</Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
-                {dailySummaryEnabled ? `Summary at ${format12Hour(dailySummaryTime)}` : 'Assistant Standby'}
+                {dailySummaryEnabled ? `Summary at ${format12Hour(dailySummaryTime)}` : 'Daily summary is off'}
               </Text>
             </View>
             <View style={[styles.badge, { backgroundColor: dailySummaryEnabled ? theme.accentSoft : theme.backgroundMuted }]}>
               <Text style={[styles.badgeText, { color: dailySummaryEnabled ? theme.accent : theme.textSecondary }]}>
-                {dailySummaryEnabled ? 'Connected' : 'Standby'}
+                {dailySummaryEnabled ? 'On' : 'Off'}
               </Text>
             </View>
           </View>
@@ -215,7 +193,7 @@ export default function WhatsAppSettingsScreen() {
               <Sparkles color={theme.text} size={18} />
             </View>
             <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Daily Summary</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Daily summary</Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Recap of unfinished tasks & schedule</Text>
             </View>
             <Switch value={dailySummaryEnabled} onValueChange={handleToggleDailySummary} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
@@ -229,8 +207,8 @@ export default function WhatsAppSettingsScreen() {
                   <Clock color={theme.text} size={18} />
                 </View>
                 <View style={styles.rowContent}>
-                  <Text style={[styles.rowTitle, { color: theme.text }]}>Delivery Time</Text>
-                  <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Scheduled evening recap</Text>
+                  <Text style={[styles.rowTitle, { color: theme.text }]}>Send at</Text>
+                  <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Every day</Text>
                 </View>
                 <View style={[styles.badge, { backgroundColor: isTimePickerOpen ? theme.backgroundMuted : 'transparent' }]}>
                   <Text style={[styles.badgeText, { color: theme.text, fontSize: 15 }]}>{format12Hour(dailySummaryTime)}</Text>
@@ -245,7 +223,8 @@ export default function WhatsAppSettingsScreen() {
                     display="spinner"
                     textColor={theme.text}
                     onChange={(event, selectedDate) => {
-                      if (selectedDate) {
+                      if (Platform.OS === 'android') setIsTimePickerOpen(false);
+                      if (event.type !== 'dismissed' && selectedDate) {
                         const hStr = selectedDate.getHours().toString().padStart(2, '0');
                         const mStr = selectedDate.getMinutes().toString().padStart(2, '0');
                         handleChangeDailySummaryTime(`${hStr}:${mStr}`);
@@ -261,9 +240,9 @@ export default function WhatsAppSettingsScreen() {
                   <Zap color={theme.text} size={18} />
                 </View>
                 <View style={styles.rowContent}>
-                  <Text style={[styles.rowTitle, { color: theme.blue }]}>Send Test Summary Now</Text>
+                  <Text style={[styles.rowTitle, { color: theme.blue }]}>Send me one now</Text>
                   <Text style={[styles.rowSub, { color: testStatus ? theme.accent : theme.textSecondary }]}>
-                    {testStatus || 'Dispatch sample message to verify'}
+                    {testStatus || 'To check it arrives'}
                   </Text>
                 </View>
                 <View style={{ paddingLeft: 8 }}>
@@ -280,7 +259,7 @@ export default function WhatsAppSettingsScreen() {
           )}
         </View>
         <Text style={[styles.groupFooter, { color: theme.textSecondary }]}>
-          Align automatically prepares your unfinished tasks and next-day schedule, then delivers it to your WhatsApp chat at this time every day.
+          A WhatsApp message with what’s unfinished and what’s on tomorrow.
         </Text>
       </View>
 
@@ -292,12 +271,12 @@ export default function WhatsAppSettingsScreen() {
               <Bell color={theme.text} size={18} />
             </View>
             <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Alert Timing</Text>
-              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Notification schedule</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>When to remind me</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>For tasks with a time</Text>
             </View>
             <View style={[styles.badge, { backgroundColor: isReminderPickerOpen ? theme.backgroundMuted : 'transparent' }]}>
               <Text style={[styles.badgeText, { color: theme.text, fontSize: 15 }]}>
-                {reminderTiming === 'exact' ? 'At Time' : reminderTiming === '1h_before' ? '1h Before' : 'Both'}
+                {reminderTiming === 'exact' ? 'On time' : reminderTiming === '1h_before' ? '1 hour before' : 'Both'}
               </Text>
             </View>
           </Pressable>
@@ -332,25 +311,6 @@ export default function WhatsAppSettingsScreen() {
       </View>
 
       <View style={styles.group}>
-        <Text style={[styles.groupHeader, { color: theme.textTertiary }]}>AUTO-PUSH TASK ROLLOVER</Text>
-        <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border }]}>
-          <View style={styles.row}>
-            <View style={[styles.iconBox, { backgroundColor: theme.backgroundMuted }]}>
-              <Repeat color={theme.text} size={18} />
-            </View>
-            <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Auto-Push Tasks</Text>
-              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Move unfinished tasks to tomorrow at 12:00 AM</Text>
-            </View>
-            <Switch value={autoPushEnabled} onValueChange={handleToggleAutoPush} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
-          </View>
-        </View>
-        <Text style={[styles.groupFooter, { color: theme.textSecondary }]}>
-          Automatically rolls over incomplete tasks to the next day's agenda every night at 12:00 AM midnight.
-        </Text>
-      </View>
-
-      <View style={styles.group}>
         <Text style={[styles.groupHeader, { color: theme.textTertiary }]}>WHATSAPP ASSISTANT</Text>
         <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border }]}>
           <Pressable style={styles.row} onPress={() => Linking.openURL('https://wa.me')}>
@@ -374,11 +334,11 @@ export default function WhatsAppSettingsScreen() {
             
             <View style={{ gap: 8 }}>
               {[
-                { cmd: '"what are my tasks for today?"', desc: 'Instant agenda recap' },
-                { cmd: '"summary time 8:30pm"', desc: 'Update recap delivery time' },
-                { cmd: '"turn on summary" / "turn off summary"', desc: 'Toggle daily digest' },
-                { cmd: '"bought groceries 450"', desc: 'Record instant expense' },
-                { cmd: '"remind me to call Mom at 6pm"', desc: 'Create task with alert' }
+                { cmd: '"what are my tasks for today?"', desc: 'Today’s list' },
+                { cmd: '"summary time 8:30pm"', desc: 'Change when the summary comes' },
+                { cmd: '"turn off summary"', desc: 'Or “turn on summary”' },
+                { cmd: '"bought groceries 450"', desc: 'Adds an expense' },
+                { cmd: '"remind me to call Mom at 6pm"', desc: 'Adds a task with a reminder' }
               ].map((item, idx) => (
                 <Pressable
                   key={idx}
@@ -391,11 +351,11 @@ export default function WhatsAppSettingsScreen() {
                     borderRadius: 10,
                     backgroundColor: theme.backgroundMuted,
                   }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                    <Copy color={theme.textSecondary} size={14} style={{ marginRight: 8 }} />
-                    <Text style={{ fontSize: 13, fontWeight: '500', color: theme.text }} numberOfLines={1}>{item.cmd}</Text>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: theme.text }}>{item.cmd}</Text>
+                    <Text style={{ fontSize: 12, color: theme.textSecondary }}>{item.desc}</Text>
                   </View>
-                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>{item.desc}</Text>
+                  <Copy color={theme.textSecondary} size={16} />
                 </Pressable>
               ))}
             </View>

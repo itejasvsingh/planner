@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, TextInput } from '@/components/ui/text';
@@ -128,7 +128,7 @@ export default function HoldingSheet({ visible, holding, phone, family, defaultO
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.background, paddingTop: Math.max(insets.top, 12) }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.background, paddingTop: Math.max(insets.top, 12) }}>
         <View style={styles.bar}>
           <Text style={{ color: c.text, fontSize: 20, fontWeight: '800', flex: 1 }}>{holding ? 'Change holding' : 'Add a holding'}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}><X color={c.textSecondary} size={24} /></Pressable>

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Animated, Platform, Pressable, useWindowDimensions } from 'react-native';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Stack, useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
@@ -36,6 +36,7 @@ export default function SettingsLayout() {
 
   return (
     <Animated.View style={{ flex: 1, backgroundColor: theme.background, transform: [{ translateX: slide }] }}>
+      <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'android'} style={{ flex: 1 }}>
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.background },
@@ -48,16 +49,17 @@ export default function SettingsLayout() {
           ...(Platform.OS === 'web' ? { headerLeft: () => <WebBackButton /> } : {}),
         }}>
         <Stack.Screen name="index" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false }} />
-        <Stack.Screen name="security" options={{ title: 'App Lock' }} />
+        <Stack.Screen name="security" options={{ title: 'App lock' }} />
         <Stack.Screen name="whatsapp" options={{ title: 'WhatsApp' }} />
         <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
         <Stack.Screen name="link" options={{ title: 'Linked sign-ins' }} />
         <Stack.Screen name="data" options={{ title: 'Your data' }} />
-        <Stack.Screen name="sms" options={{ title: 'SMS Auto-Import' }} />
-        <Stack.Screen name="import" options={{ title: 'Import Statement' }} />
-        <Stack.Screen name="email" options={{ title: 'Email Auto-Import' }} />
+        <Stack.Screen name="sms" options={{ title: 'Bank SMS' }} />
+        <Stack.Screen name="import" options={{ title: 'Import a statement' }} />
+        <Stack.Screen name="email" options={{ title: 'Email import' }} />
         <Stack.Screen name="gmail" options={{ title: 'Gmail' }} />
       </Stack>
+      </KeyboardAvoidingView>
     </Animated.View>
   );
 }

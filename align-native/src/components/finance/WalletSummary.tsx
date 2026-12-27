@@ -62,7 +62,7 @@ export default function WalletSummary({
         <Text style={[styles.label, { color: c.textTertiary }]}>In your banks</Text>
         <Text style={[styles.amount, { color: c.text }]}>{inr(s.banks)}</Text>
         <Text style={[styles.sub, { color: c.textTertiary }]} numberOfLines={2}>
-          {s.accounts ? `${s.accounts} account${s.accounts === 1 ? '' : 's'}${s.updatedAt ? ` · updated ${ago(s.updatedAt)}` : ''}` : 'No balances yet'}
+          {s.accounts ? `${s.accounts} account${s.accounts === 1 ? '' : 's'}${s.updatedAt ? ` · ${ago(s.updatedAt)}` : ''}` : 'No balances yet'}
         </Text>
       </Pressable>
     </View>
@@ -71,7 +71,7 @@ export default function WalletSummary({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 10, marginTop: 16 },
-  tile: { flex: 1, borderWidth: 1, borderRadius: Radius.lg, padding: 14, gap: 3, minHeight: 104 },
+  tile: { flex: 1, borderWidth: 1, borderRadius: Radius.lg, padding: 14, gap: 3, minHeight: 92 },
   label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
   amount: { fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'], marginTop: 2 },
   sub: { fontSize: 12, fontWeight: '600', lineHeight: 16 },

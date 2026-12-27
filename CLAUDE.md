@@ -13,7 +13,8 @@
   `.github/workflows/android.yml` runs on GitHub's runners on every push to `main` that touches `align-native/`.
   If an APK with the same native fingerprint exists (GitHub Release `android-<hash>` or an EAS build) it runs
   `eas update` to the `preview` channel; otherwise it builds the APK on the runner (`eas build --local`) and attaches
-  it to a new GitHub Release for the owner to install once. Needs the `EXPO_TOKEN` repo secret. Build-time
+  it to a new GitHub Release for the owner to install once. After an OTA update the `refresh-apk` job rebuilds the APK with the same code and replaces
+  `align.apk` on that release, so the download always has the latest version (the owner wants every update in the APK file too). Needs the `EXPO_TOKEN` repo secret. Build-time
   `EXPO_PUBLIC_*` values come from the EAS `preview` environment, not `.env`. (EAS Workflows were dropped: the
   free-plan queue held jobs for hours.)
 ## Data access and sign-in
@@ -187,3 +188,7 @@
   (real alerts often end with an offer); emails go through `isAdEmail` in `lib/emailAlert.ts`; a skipped ad never reaches the AI fallback. `lib/messageLog.ts` keeps 30 days of what each SMS/Gmail
   money message became (`added`, `duplicate`, `ad`) in server-only `money_accounts/<phone>/message_log` (`GET/POST /api/money/messages`): amount, name, bank, time; a masked snippet only for an SMS ad,
   never email text. Wallet → "SMS & Gmail log" (`components/finance/MessageLog.tsx`) corrects both ways: remove a counted one, or add a skipped one.
+- Phone first: the owner uses the Android app. It draws edge to edge, so the window does NOT shrink for the keyboard: every sheet or page with an input needs `<KeyboardAvoidingView behavior="padding">`
+  on Android too (settings pages get it from `settings/_layout.tsx`; the quick-add bar uses `lib/use-keyboard-height.ts`), and every `Modal` needs `onRequestClose` for the back button.
+  The tab bar is solid on Android (blur let lists show through). `ScreenHeader` is one row: title, actions, account button (opens Settings; there is no side menu). Quick add is only a button on Wallet and Invest.
+  Dates read "27 Dec" (`en-GB`), times "1:06 PM" (`clock` in `lib/dates.ts`). Wallet → Accounts → tap one = `AccountSheet.tsx`; `MissingBalances.tsx` asks once for balances alerts never quote.

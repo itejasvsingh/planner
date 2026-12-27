@@ -40,3 +40,11 @@ export function timeToMinutes(timeStr: string | null | undefined) {
 export function todayKey() {
   return formatDateKey(new Date());
 }
+
+/** "13:06" → "1:06 PM"; empty for anything that isn't a time. */
+export function clock(hhmm?: string | null) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
+  if (!m) return '';
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+}

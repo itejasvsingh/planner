@@ -2,15 +2,10 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Check, Clock, AlertCircle, Bell, ArrowDownLeft, ArrowUpRight } from 'lucide-react-native';
+import { clock } from '@/lib/dates';
 import { type PlannerItem } from '@/lib/planner-item';
 import { Colors, Radius, Shadow, Type } from '@/constants/theme';
 
-function prioLabel(priority?: string) {
-  if (priority === 'high') return 'High';
-  if (priority === 'medium') return 'Med';
-  if (priority === 'low') return 'Low';
-  return null;
-}
 
 export default function TaskCard({
   item,
@@ -36,7 +31,8 @@ export default function TaskCard({
   hideTime?: boolean;
 }) {
   const overdue = !!item.dueDate && item.dueDate < today;
-  const prio = prioLabel(item.priority);
+  // Only a high priority is worth a label; the rest is noise on every card
+  const high = item.priority === 'high' && !item.done;
   const subsTotal = item.subtasks?.length || 0;
   const subsDone = item.subtasks?.filter((s) => s.done).length || 0;
 
@@ -117,17 +113,17 @@ export default function TaskCard({
           {item.title}
         </Text>
 
-        {(showTime || prio || (overdue && !item.done) || subsTotal > 0) && (
+        {(showTime || high || (overdue && !item.done) || subsTotal > 0) && (
           <View style={styles.metaRow}>
             {showTime && (
               <View style={[styles.pill, { backgroundColor: c.backgroundMuted }]}>
                 <Clock color={c.textSecondary} size={11} />
-                <Text style={[styles.pillText, { color: c.textSecondary }]}>{item.dueTime}</Text>
+                <Text style={[styles.pillText, { color: c.textSecondary }]}>{clock(item.dueTime)}</Text>
               </View>
             )}
-            {prio && (
-              <View style={[styles.pill, { backgroundColor: prio === 'High' ? c.expenseSoft : c.backgroundMuted }]}>
-                <Text style={[styles.pillText, { color: prio === 'High' ? c.expense : c.textSecondary }]}>{prio}</Text>
+            {high && (
+              <View style={[styles.pill, { backgroundColor: c.expenseSoft }]}>
+                <Text style={[styles.pillText, { color: c.expense }]}>High priority</Text>
               </View>
             )}
             {overdue && !item.done && (

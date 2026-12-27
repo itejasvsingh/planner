@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
 import { useTheme } from '@/hooks/use-theme';
 import { Radius, Shadow } from '@/constants/theme';
-import { addDays, formatDateKey, parseDateKey, timeToMinutes, todayKey } from '@/lib/dates';
+import { addDays, formatDateKey, parseDateKey, timeToMinutes, todayKey, clock } from '@/lib/dates';
 import { moveOptions } from '@/lib/reschedule';
 import { usePhone } from '@/lib/phone-context';
 import { isTaskForDate, itemDateKey, itemTime, type PlannerItem } from '@/lib/planner-item';
@@ -199,8 +199,8 @@ export default function DailyScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { triggerHaptic('light'); setRefreshing(true); refresh(); }} />}
       >
         <ScreenHeader
-          title={dateKey === today ? 'Today' : dailyDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-          subtitle={dailyDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+          title={dateKey === today ? 'Today' : dailyDate.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}
+          subtitle={dailyDate.toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' })}
           actions={
             <>
               {dateKey !== today && (
@@ -257,7 +257,7 @@ export default function DailyScreen() {
                 <Pressable
                   key={key}
                   accessibilityRole="button"
-                  accessibilityLabel={day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                  accessibilityLabel={day.toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' })}
                   accessibilityState={{ selected }}
                   onPress={() => {
                     triggerHaptic('light');
@@ -267,7 +267,7 @@ export default function DailyScreen() {
                   style={[styles.weekDay, { width: DAY_W - 4, marginRight: 4 }, selected && { backgroundColor: c.accentFill }]}
                 >
                   <Text style={[styles.weekLabel, { color: selected ? c.onAccent : firstOfMonth ? c.accent : c.textTertiary }]}>
-                    {(firstOfMonth ? day.toLocaleDateString('en-US', { month: 'short' }) : day.toLocaleDateString('en-US', { weekday: 'short' })).toUpperCase()}
+                    {(firstOfMonth ? day.toLocaleDateString('en-GB', { month: 'short' }) : day.toLocaleDateString('en-GB', { weekday: 'short' })).toUpperCase()}
                   </Text>
                   <Text style={[styles.weekNum, { color: selected ? c.onAccent : isDayToday ? c.accent : c.text }]}>
                     {day.getDate()}
@@ -377,7 +377,7 @@ export default function DailyScreen() {
                   {scheduled.map(item => (
                     <View key={item.id} style={styles.timedRow}>
                       <Text numberOfLines={1} style={[styles.timeLabel, { color: item.done ? c.textTertiary : c.textSecondary }]}>
-                        {itemTime(item)?.replace(/^0/, '')}
+                        {clock(itemTime(item)) || itemTime(item)}
                       </Text>
                       <View style={{ flex: 1 }}>{renderItem(item, true)}</View>
                     </View>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { ChevronLeft, EyeOff, Plus, Trash2, X } from 'lucide-react-native';
 import { Pressable } from '@/components/ui/pressable';
@@ -340,7 +340,7 @@ export default function CategoryManager({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={() => (editing ? setEditing(null) : onClose())}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.backdrop}>
+      <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[styles.sheet, { backgroundColor: c.background }]}>
           <View style={styles.header}>

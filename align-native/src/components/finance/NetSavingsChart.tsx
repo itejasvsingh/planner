@@ -30,7 +30,7 @@ export default function NetSavingsChart({ points }: { points: { key: string; dat
   return (
     <View>
       <Text style={{ color: c.text, fontWeight: '600', fontSize: 13, marginBottom: 10, fontVariant: ['tabular-nums'] }}>
-        {p.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} · {p.net >= 0 ? 'ahead by' : 'behind by'} {money(Math.abs(p.net))}
+        {p.date.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })} · {p.net >= 0 ? 'ahead by' : 'behind by'} {money(Math.abs(p.net))}
       </Text>
       <Pressable
         accessibilityRole="image"

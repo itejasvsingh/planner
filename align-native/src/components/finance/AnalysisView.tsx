@@ -32,7 +32,7 @@ import {
 } from '@/lib/finance-analysis';
 
 const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
-const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const short = (d: Date) => d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
 /** Compact rupees for chart labels: ₹950, ₹1.2k, ₹1.4L. */
 const compact = (n: number) => (n >= 100000 ? `₹${(n / 100000).toFixed(1).replace(/\.0$/, '')}L` : n >= 1000 ? `₹${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : `₹${Math.round(n)}`);
 
@@ -107,14 +107,14 @@ function Section({ title, children, right }: { title: string; children: React.Re
 }
 
 /** Change against the previous period, with an arrow so it never relies on color alone. */
-export function ChangeBadge({ pct, invert }: { pct: number | null; invert?: boolean }) {
+export function ChangeBadge({ pct, invert, onHero }: { pct: number | null; invert?: boolean; /** On the navy panel, where red and green are unreadable */ onHero?: boolean }) {
   const c = useTheme();
   if (pct === null || !Number.isFinite(pct)) return <Text style={[styles.badgeText, { color: c.textTertiary }]}>New</Text>;
   const rounded = Math.round(pct * 100);
   if (Math.abs(rounded) < 1) return <View style={styles.badge}><Minus size={12} color={c.textTertiary} /><Text style={[styles.badgeText, { color: c.textTertiary }]}>0%</Text></View>;
   const up = rounded > 0;
   const bad = invert ? !up : up;
-  const color = bad ? c.expense : c.income;
+  const color = onHero ? c.onHero : bad ? c.expense : c.income;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
     <View style={styles.badge}>
@@ -195,7 +195,7 @@ export default function AnalysisView({
         <Text style={[styles.tileLabel, { color: c.onHero, opacity: 0.7 }]}>Spent this cycle</Text>
         <Text style={[styles.heroValue, { color: c.onHero }]} numberOfLines={1} adjustsFontSizeToFit>{money(summary.spent)}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-          {prevSummary.spent > 0 && <ChangeBadge pct={spentPct} />}
+          {prevSummary.spent > 0 && <ChangeBadge pct={spentPct} onHero />}
           <Text style={{ color: c.onHero, opacity: 0.75, fontSize: 13 }}>
             {prevSummary.spent > 0 ? (inProgress ? 'vs same days last cycle' : 'vs previous cycle') : 'No prior cycle to compare yet'}
           </Text>
@@ -285,7 +285,7 @@ export default function AnalysisView({
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: c.text, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>{t.title || 'Expense'}</Text>
                       <Text style={{ color: c.textTertiary, fontSize: 12, marginTop: 2 }}>
-                        {data.nameOf(t)} · {t.date ? short(new Date(`${t.date}T12:00:00`)) : ''}{(t as any).cardLast4 ? ` · ${(t as any).cardLast4}` : ''}
+                        {data.nameOf(t)} · {t.date ? short(new Date(`${t.date}T12:00:00`)) : ''}{(t as any).cardLast4 ? ` · ••${(t as any).cardLast4}` : ''}
                       </Text>
                     </View>
                     <Text style={{ color: c.text, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{money(amountOf(t))}</Text>
@@ -309,7 +309,7 @@ export default function AnalysisView({
                 label: String(d.date.getDate()),
                 value: d.amount,
                 muted: d.future,
-                detail: `${d.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} · ${money(d.amount)}`,
+                detail: `${d.date.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })} · ${money(d.amount)}`,
               }))}
             />
           </Section>
@@ -320,7 +320,7 @@ export default function AnalysisView({
               height={110}
               bars={trend.map((t, i) => ({
                 key: t.cycle.startKey,
-                label: t.cycle.start.toLocaleDateString('en-US', { month: 'short' }),
+                label: t.cycle.start.toLocaleDateString('en-GB', { month: 'short' }),
                 value: t.spent,
                 muted: i === trend.length - 1 && inProgress,
                 detail: `${short(t.cycle.start)} cycle · spent ${money(t.spent)} · income ${money(t.income)}`,

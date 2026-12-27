@@ -37,15 +37,15 @@ function Chip({ label, on, onPress, icon }: { label: string; on: boolean; onPres
 }
 
 /** Today / Yesterday (or Tomorrow) / any date. `mode` picks which neighbour of today is offered. */
-export function DatePick({ value, onChange, mode }: { value: Date; onChange: (d: Date) => void; mode: 'past' | 'future' }) {
+export function DatePick({ value, onChange, mode }: { /** null = nothing picked yet */ value: Date | null; onChange: (d: Date) => void; mode: 'past' | 'future' }) {
   const c = useTheme();
   const [picking, setPicking] = useState(false);
   const today = new Date();
   const other = shiftDays(today, mode === 'past' ? -1 : 1);
-  const isToday = sameDay(value, today);
-  const isOther = sameDay(value, other);
-  const custom = !isToday && !isOther;
-  const customLabel = custom ? value.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : 'Pick a date';
+  const isToday = !!value && sameDay(value, today);
+  const isOther = !!value && sameDay(value, other);
+  const custom = !!value && !isToday && !isOther;
+  const customLabel = custom ? value!.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : 'Pick a date';
   const icon = <CalendarDays size={15} color={custom ? c.onAccent : c.textSecondary} />;
 
   return (
@@ -58,7 +58,7 @@ export function DatePick({ value, onChange, mode }: { value: Date; onChange: (d:
           <input
             aria-label="Pick a date"
             type="date"
-            value={keyOf(value)}
+            value={value ? keyOf(value) : ''}
             onChange={(e) => e.target.value && onChange(fromKey(e.target.value))}
             style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', width: '100%' }}
           />
@@ -68,7 +68,7 @@ export function DatePick({ value, onChange, mode }: { value: Date; onChange: (d:
           <Chip label={customLabel} on={custom} onPress={() => setPicking(true)} icon={icon} />
           {picking ? (
             <DateTimePicker
-              value={value}
+              value={value || today}
               mode="date"
               onChange={(_, d) => {
                 setPicking(Platform.OS === 'ios');

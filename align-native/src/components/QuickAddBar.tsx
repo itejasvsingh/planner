@@ -1,13 +1,15 @@
 import { useTheme } from '@/hooks/use-theme';
 import { auth } from '@/lib/firebase';
-import { Mic, Sparkles, X } from 'lucide-react-native';
+import { Sparkles, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { expandQuickAdd, useQuickAddCollapsed } from '@/lib/quick-add-state';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, LayoutAnimation, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, LayoutAnimation, Platform, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { usePathname } from 'expo-router';
+import { useAndroidKeyboardHeight } from '@/lib/use-keyboard-height';
 import { usePhone } from '@/lib/phone-context';
 import { injectParsedItemsLocally, usePlannerItems } from '@/lib/use-planner-items';
 import { parseOffline } from '@/lib/quick-parse';
@@ -15,11 +17,6 @@ import { looksLikeBuy, parseBuyText } from '@/lib/buy';
 import { todayKey } from '@/lib/dates';
 import { useCategoryConfig } from '@/lib/use-category-config';
 import { autoPlace } from '@/lib/auto-place';
-
-let ExpoSpeechRecognitionModule: any = null;
-let useSpeechRecognitionEvent: any = () => {};
-
-console.warn('Speech recognition explicitly disabled in this build to support Expo Go.');
 
 // Always use the explicitly configured API URL (fails fast if missing)
 const API_BASE = Platform.OS === 'web' ? '' : process.env.EXPO_PUBLIC_API_URL;
@@ -34,29 +31,18 @@ export default function QuickAddBar() {
   const [hasError, setHasError] = useState(false);
   const [text, setText] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
   const scrolledAway = useQuickAddCollapsed();
   // Shrink to a round button while the list scrolls, unless the bar is in use
-  const collapsed = scrolledAway && !focused && !text.trim() && !isProcessing && !isListening && !feedback;
+  // Wallet and Invest are for reading: only the button there, until it's tapped
+  const quiet = /^\/(?:wallet|invest)/.test(usePathname());
+  const [opened, setOpened] = useState(false);
+  const collapsed = (scrolledAway || quiet) && !opened && !focused && !text.trim() && !isProcessing && !feedback;
+  const keyboard = useAndroidKeyboardHeight();
   useEffect(() => {
     if (Platform.OS !== 'web') LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   }, [collapsed]);
-
-  useSpeechRecognitionEvent('result', (event: any) => {
-    const transcript = event.results[0]?.transcript;
-    if (transcript) setText(transcript);
-  });
-
-  useSpeechRecognitionEvent('end', () => {
-    setIsListening(false);
-  });
-  
-  useSpeechRecognitionEvent('error', (event: any) => {
-    console.warn('Speech recognition error:', event);
-    setIsListening(false);
-  });
 
   const submitToAI = async (textToProcess: string) => {
     if (!textToProcess.trim() || isProcessing) return;
@@ -156,37 +142,6 @@ export default function QuickAddBar() {
     }
   };
 
-  const toggleListening = async () => {
-    if (!ExpoSpeechRecognitionModule) {
-      Alert.alert('Not Supported', 'Voice input requires a native build and is not supported in Expo Go.');
-      return;
-    }
-
-    if (isListening) {
-      ExpoSpeechRecognitionModule.stop();
-      setIsListening(false);
-      // Wait a tick and then submit if we have text
-      if (text.trim()) {
-        setTimeout(() => submitToAI(text), 100);
-      }
-      return;
-    }
-
-    try {
-      const { status } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission Denied', 'Microphone access is required for voice input.');
-        return;
-      }
-      setIsListening(true);
-      setText('');
-      ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true });
-    } catch (e) {
-      console.warn('Start listening failed', e);
-      setIsListening(false);
-    }
-  };
-
   // Position cleanly 2px above the 60px bottom tab bar (taking into account safe area on iOS/web)
   const [webSab, setWebSab] = useState(0);
   useEffect(() => {
@@ -206,7 +161,7 @@ export default function QuickAddBar() {
     <KeyboardAvoidingView 
       behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
       keyboardVerticalOffset={Platform.OS === 'ios' ? 50 : 0} 
-      style={[styles.keyboardView, { bottom: quickAddBottom }]}
+      style={[styles.keyboardView, { bottom: keyboard ? keyboard + insets.bottom + 8 : quickAddBottom }]}
     >
       {!!feedback && <View style={[styles.feedback, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}><Text accessibilityLiveRegion="polite" style={{ color: hasError ? theme.red : theme.blue, flex: 1, fontSize: 13, lineHeight: 19 }}>{feedback}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={() => setFeedback('')}><X size={16} color={theme.textSecondary} /></Pressable></View>}
       {collapsed ? (
@@ -214,6 +169,7 @@ export default function QuickAddBar() {
           accessibilityRole="button"
           accessibilityLabel="Quick add"
           onPress={() => {
+            setOpened(true);
             expandQuickAdd();
             setTimeout(() => inputRef.current?.focus(), 60);
           }}
@@ -224,32 +180,26 @@ export default function QuickAddBar() {
       ) : (
       <View style={[styles.container, { backgroundColor: theme.backgroundElement, borderColor: theme.border, paddingLeft: 12 }]}>
 
-        {Platform.OS !== 'web' && (
-          <Pressable onPress={toggleListening} hitSlop={10} style={styles.iconBtn}>
-            <Mic color={isListening ? theme.red : theme.textSecondary} size={24} />
-          </Pressable>
-        )}
-
         <TextInput
           ref={inputRef}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => { setFocused(false); setOpened(false); }}
           accessibilityLabel="AI quick add"
           maxLength={500}
           style={[styles.input, { color: theme.text }]}
-          placeholder={isProcessing ? "AI is thinking..." : isListening ? "Listening..." : "Plan a task or log an expense…"}
+          placeholder={isProcessing ? 'Reading that…' : 'Add a task or expense…'}
           placeholderTextColor={theme.textSecondary}
           value={text}
           onChangeText={setText}
           onSubmitEditing={() => submitToAI(text)}
-          editable={!isProcessing && !isListening}
+          editable={!isProcessing}
           returnKeyType="send"
         />
 
         <View style={styles.rightActions}>
           <Pressable accessibilityRole="button" accessibilityLabel="Add with AI"
             onPress={() => submitToAI(text)}
-            disabled={!text.trim() || isProcessing || isListening}
+            disabled={!text.trim() || isProcessing}
             style={[styles.submitBtn, { backgroundColor: text.trim() || isProcessing ? theme.accentFill : theme.backgroundMuted }]}
           >
             {isProcessing ? (
@@ -300,9 +250,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 8,
     minHeight: 36,
-  },
-  iconBtn: {
-    padding: 6,
   },
   rightActions: {
     flexDirection: 'row',

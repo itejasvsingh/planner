@@ -96,7 +96,7 @@ export default function CalendarScreen() {
     return map;
   }, [cells, items, adjusted]);
 
-  const selectedDayItems = useMemo(() => items.filter((item) => isTaskForDate(item, selectedKey)), [items, selectedKey]);
+  const selectedDayItems = useMemo(() => items.filter((item) => isTaskForDate(item, selectedKey)).sort((a, b) => Number(!!a.done) - Number(!!b.done)), [items, selectedKey]);
   const selectedMoney = moneyByDay.get(selectedKey) || [];
 
   // Finished tasks of the month on screen, newest day first
@@ -125,8 +125,8 @@ export default function CalendarScreen() {
     }
   };
   const label = mode === 'week'
-    ? (() => { const a = cells[0] as Date; const b = cells[6] as Date; return `${a.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${b.toLocaleDateString('en-US', { month: a.getMonth() === b.getMonth() ? undefined : 'short', day: 'numeric' })}, ${b.getFullYear()}`; })()
-    : currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    ? (() => { const a = cells[0] as Date; const b = cells[6] as Date; return `${a.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })} – ${b.toLocaleDateString('en-GB', { month: a.getMonth() === b.getMonth() ? undefined : 'short', day: 'numeric' })}, ${b.getFullYear()}`; })()
+    : currentMonth.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
   async function moveTo(item: PlannerItem, key: string) {
     setMoving(null);
@@ -251,19 +251,18 @@ export default function CalendarScreen() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 150 }} showsVerticalScrollIndicator={false} onScroll={collapseQuickAddOnScroll} scrollEventThrottle={16}>
         <ScreenHeader
           title="Calendar"
-          subtitle="See the space ahead."
           actions={
             <>
               <HeaderButton label="Import schedule from image" onPress={() => void importScheduleImage()}>
                 {importingImg ? <ActivityIndicator size="small" color={theme.accent} /> : <ImagePlus size={19} color={theme.text} />}
               </HeaderButton>
-              <Pressable
+              {(selectedKey !== today || formatDateKey(currentMonth).slice(0, 7) !== today.slice(0, 7)) && <Pressable
                 accessibilityRole="button"
                 onPress={() => { setCurrentMonth(new Date()); setSelectedDate(new Date()); }}
                 style={[styles.todayBtn, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}
               >
                 <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>Today</Text>
-              </Pressable>
+              </Pressable>}
               <HeaderButton label="Add task for selected date" onPress={() => setIsAddingItem(true)} filled>
                 <Plus size={20} color={theme.onAccent} strokeWidth={2.5} />
               </HeaderButton>
@@ -365,24 +364,24 @@ export default function CalendarScreen() {
         </View>
 
         <View style={styles.agendaSection}>
-          <SegmentedControl tabs={['Selected day', 'Done this month']} activeTab={listMode === 'day' ? 'Selected day' : 'Done this month'} onTabChange={t => setListMode(t === 'Selected day' ? 'day' : 'done')} />
+          <SegmentedControl tabs={['This day', 'Done this month']} activeTab={listMode === 'day' ? 'This day' : 'Done this month'} onTabChange={t => setListMode(t === 'This day' ? 'day' : 'done')} />
           <View style={{ height: 10 }} />
 
           {listMode === 'done' ? (
             doneCount === 0 ? (
               <View style={[styles.emptyAgenda, { borderColor: theme.border }]}>
-                <Text style={{ color: theme.textSecondary }}>Nothing finished in {currentMonth.toLocaleDateString('en-US', { month: 'long' })} yet.</Text>
+                <Text style={{ color: theme.textSecondary }}>Nothing finished in {currentMonth.toLocaleDateString('en-GB', { month: 'long' })} yet.</Text>
               </View>
             ) : (
               <View style={{ gap: 8 }}>
                 <Text style={[styles.agendaHeader, { color: theme.textTertiary, marginBottom: 2 }]}>
-                  {doneCount} DONE IN {currentMonth.toLocaleDateString('en-US', { month: 'long' }).toUpperCase()}
+                  {doneCount} DONE IN {currentMonth.toLocaleDateString('en-GB', { month: 'long' }).toUpperCase()}
                 </Text>
                 {doneByDay.map(([key, list]) => (
                   <View key={key} style={{ gap: 8 }}>
                     <Pressable accessibilityRole="button" accessibilityLabel={`Open ${key}`} onPress={() => { setSelectedDate(new Date(`${key}T12:00:00`)); setListMode('day'); }} style={styles.doneDayHead}>
                       <Text style={{ color: theme.textSecondary, fontSize: 13, fontWeight: '700' }}>
-                        {new Date(`${key}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                        {new Date(`${key}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}
                       </Text>
                       <Text style={{ color: theme.textTertiary, fontSize: 12, fontWeight: '600' }}>{list.length} done</Text>
                     </Pressable>
@@ -403,7 +402,7 @@ export default function CalendarScreen() {
           ) : (<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <Text style={[styles.agendaHeader, { color: theme.textTertiary, marginBottom: 0 }]}>
-              {selectedKey === today ? 'TODAY' : selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
+              {selectedKey === today ? 'TODAY' : selectedDate.toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
             </Text>
             {selectedDayItems.length > 0 && (
               <Pressable

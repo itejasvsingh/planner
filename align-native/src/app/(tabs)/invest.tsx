@@ -170,8 +170,8 @@ export default function InvestScreen() {
                           <Text style={{ color: c.textTertiary, fontSize: 12 }} numberOfLines={2}>
                             {[
                               h.owner !== ME ? h.owner : null,
-                              h.source === 'nav' ? `${units(h.units || 0)} units · NAV ₹${navs[h.schemeCode || '']?.nav} (${h.navDate})` : h.source === 'price' ? `${units(h.units || 0)} × ₹${h.price}` : h.type === 'mf' && h.schemeCode ? 'Price not found yet' : null,
-                              h.type === 'fd' && h.maturity ? `matures ${h.maturity}` : null,
+                              h.source === 'nav' ? `${units(h.units || 0)} units · NAV ₹${navs[h.schemeCode || '']?.nav} (${h.navDate})` : h.source === 'price' ? `${units(h.units || 0)} × ${inr(h.price || 0)}` : h.type === 'mf' && h.schemeCode ? 'Price not found yet' : null,
+                              h.type === 'fd' && h.maturity ? `matures ${new Date(`${h.maturity}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : null,
                               h.auto ? 'from your messages' : null,
                               h.rate ? `${h.rate}%` : null,
                             ].filter(Boolean).join(' · ') || ' '}

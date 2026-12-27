@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronRight, CreditCard, MessagesSquare } from 'lucide-react-native';
+import { ChevronRight, CreditCard, Landmark, MessagesSquare, MoreHorizontal } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Colors, Radius, Type } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -27,6 +27,8 @@ import WalletSummary from '@/components/finance/WalletSummary';
 import StatementsCard from '@/components/finance/StatementsCard';
 import UnreadMessages from '@/components/finance/UnreadMessages';
 import MessageLog from '@/components/finance/MessageLog';
+import AccountSheet from '@/components/finance/AccountSheet';
+import MissingBalances from '@/components/finance/MissingBalances';
 import CardSheet from '@/components/finance/CardSheet';
 import type { CardSummary } from '@/lib/gmail-connect';
 
@@ -76,6 +78,7 @@ export default function WalletScreen() {
     try { void AsyncStorage.setItem('@align_wallet_tab', next); } catch { /* ignore storage errors */ }
   };
   const [sheetCard, setSheetCard] = useState<CardSummary | null>(null);
+  const [openAccount, setOpenAccount] = useState<string | null>(null);
   const [addingCard, setAddingCard] = useState(false);
   const [cardBusy, setCardBusy] = useState<string | null>(null);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
@@ -140,10 +143,9 @@ export default function WalletScreen() {
       >
         <ScreenHeader
           title="Wallet"
-          subtitle="Net worth, cards and bank accounts"
           actions={
             <Pressable accessibilityRole="button" accessibilityLabel="Menu" onPress={() => setMenuOpen(true)} hitSlop={8} style={styles.menuButton}>
-              <Text style={{ color: c.accent, fontWeight: '700', fontSize: 20 }}>…</Text>
+              <MoreHorizontal color={c.text} size={22} />
             </Pressable>
           }
         />
@@ -174,7 +176,7 @@ export default function WalletScreen() {
                   </Pressable>
                 </View>
               ) : (
-                adjusted?.cards.map((card) => {
+                <View style={[styles.group, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>{adjusted?.cards.map((card, i) => {
                   const strip = cardStrip(card);
                   const isPaid = card.status === 'paid';
                   const tone = strip
@@ -187,7 +189,7 @@ export default function WalletScreen() {
                   const buttonText = isPaid ? 'Remind me' : 'Mark paid';
                   const action = isPaid ? { remind: true } : { paid: true };
                   return (
-                    <View key={card.key} style={[styles.tabRow, { borderBottomColor: c.border }]}>
+                    <View key={card.key} style={[styles.tabRow, { borderTopWidth: i ? 1 : 0, borderTopColor: c.border }]}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`${cardTitle(card)}: ${strip ? strip.text : ''}`}
@@ -208,7 +210,7 @@ export default function WalletScreen() {
                       </Pressable>
                     </View>
                   )
-                })
+                })}</View>
               )}
               {!!adjusted?.cards.length && (
                 <Pressable accessibilityRole="button" accessibilityLabel="Add a card" onPress={() => setAddingCard(true)} hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 14 }}>
@@ -221,18 +223,22 @@ export default function WalletScreen() {
             <View>
               {adjusted?.accounts.length === 0 ? (
                 <View style={styles.empty}>
-                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No bank accounts yet.</Text>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No bank accounts yet. They appear when a bank message or email shows your balance.</Text>
                 </View>
               ) : (
-                adjusted?.accounts.map((a) => (
-                  <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={`${a.bankName} ${a.last4 || ''} balance ${inr(a.balance)}`} hitSlop={8} style={[styles.tabRow, { borderBottomColor: c.border }]}>
+                <View style={[styles.group, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>{adjusted?.accounts.map((a, i) => (
+                  <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={`${a.bankName} ${a.last4 || ''} balance ${inr(a.balance)}`} onPress={() => setOpenAccount(a.id)} style={[styles.tabRow, { gap: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }]}>
+                    <View style={[styles.icon, { backgroundColor: c.accentSoft }]}><Landmark color={c.accent} size={16} /></View>
                     <View style={styles.tabRowInner}>
-                      <Text style={[styles.tabRowTitle, { color: c.text }]}>{a.bankName}{a.last4 ? ` ••${a.last4}` : ''}</Text>
-                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{inr(a.balance)}{a.at ? ` · updated ${ago(a.at)}` : ''}</Text>
+                      <Text style={[styles.tabRowTitle, { color: c.text }]} numberOfLines={1}>{a.bankName}{a.last4 ? ` ••${a.last4}` : ''}</Text>
+                      <Text style={[styles.tabRowSub, { color: c.textTertiary }]}>{a.excluded ? 'Not in your total' : a.at ? `Updated ${ago(a.at)}` : ''}</Text>
                     </View>
+                    <Text style={{ color: a.excluded ? c.textTertiary : c.text, fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{inr(a.balance)}</Text>
+                    <ChevronRight color={c.textTertiary} size={16} />
                   </Pressable>
-                ))
+                ))}</View>
               )}
+              {cardData && <MissingBalances phone={phone} items={items} known={cardData.accounts.map(a => a.last4)} />}
             </View>
           )}
           {tab === 'statements' && (
@@ -291,7 +297,7 @@ export default function WalletScreen() {
       )}
 
       <Modal visible={messagesOpen} onRequestClose={() => setMessagesOpen(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.background }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.background }}>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 40, maxWidth: 720, alignSelf: 'center', width: '100%' }}>
             <Pressable accessibilityRole="button" accessibilityLabel="Close the log" onPress={() => setMessagesOpen(false)} hitSlop={6} style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
               <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>Close</Text>
@@ -305,12 +311,19 @@ export default function WalletScreen() {
       </Modal>
 
       <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} />
+      <AccountSheet
+        phone={phone}
+        account={adjusted?.accounts.find(a => a.id === openAccount) || null}
+        items={items}
+        onClose={() => setOpenAccount(null)}
+        onEditTransaction={t => { setOpenAccount(null); setEditing(t); }}
+      />
       <CardSheet
         phone={phone}
         visible={addingCard || sheetCard !== null}
         card={sheetCard}
         onClose={() => { setSheetCard(null); setAddingCard(false); }}
-        onEditTransaction={setEditing}
+        onEditTransaction={t => { setSheetCard(null); setEditing(t); }}
         onSaved={async () => {
           setSheetCard(null);
           setAddingCard(false);
@@ -359,9 +372,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderBottomWidth: 1,
   },
   logRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: Radius.lg, padding: 14, marginTop: 24 },
+  group: { borderWidth: 1, borderRadius: Radius.lg, overflow: 'hidden', marginTop: 8 },
   tabRowInner: { flex: 1 },
   tabRowTitle: { fontSize: 15, fontWeight: '700' },
   tabRowSub: { fontSize: 12, marginTop: 2 },

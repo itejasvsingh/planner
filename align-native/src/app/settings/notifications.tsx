@@ -3,7 +3,6 @@ import { View, StyleSheet, Switch, Alert, Platform, ScrollView } from 'react-nat
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import * as Notifications from 'expo-notifications';
-import DateTimePicker from '@react-native-community/datetimepicker';
 
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
@@ -17,8 +16,6 @@ export default function NotificationsSettingsScreen() {
   const { phone } = usePhone();
 
   const [pushEnabled, setPushEnabled] = useState(false);
-  const [dailySummaryEnabled, setDailySummaryEnabled] = useState(false);
-  const [dailySummaryTime, setDailySummaryTime] = useState(new Date());
   const [autoPushEnabled, setAutoPushEnabled] = useState(false);
   // Web and the home-screen app: push notifications for this device
   const [webPush, setWebPush] = useState<PushStatus | null>(null);
@@ -36,14 +33,7 @@ export default function NotificationsSettingsScreen() {
         const prefDoc = await getDoc(doc(db, 'planner_settings', `preferences_${phone}`));
         if (prefDoc.exists()) {
           const data = prefDoc.data();
-          setDailySummaryEnabled(!!data.dailySummaryEnabled);
           setAutoPushEnabled(!!data.autoPushEnabled);
-          if (data.dailySummaryTime) {
-            const [h, m] = data.dailySummaryTime.split(':');
-            const d = new Date();
-            d.setHours(parseInt(h), parseInt(m), 0, 0);
-            setDailySummaryTime(d);
-          }
         }
       } catch (e) {
         console.warn('Failed to load preferences', e);
@@ -105,21 +95,6 @@ export default function NotificationsSettingsScreen() {
     }
   };
 
-  const handleToggleDailySummary = () => {
-    triggerHaptic('light');
-    const next = !dailySummaryEnabled;
-    setDailySummaryEnabled(next);
-    savePreferences({ dailySummaryEnabled: next });
-  };
-
-  const handleTimeChange = (_: any, d?: Date) => {
-    if (!d) return;
-    setDailySummaryTime(d);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    savePreferences({ dailySummaryTime: timeStr });
-  };
-
   const handleToggleAutoPush = () => {
     triggerHaptic('light');
     const next = !autoPushEnabled;
@@ -134,7 +109,7 @@ export default function NotificationsSettingsScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {Platform.OS === 'web' && (
           <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>PUSH NOTIFICATIONS</Text>
+            <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>On this device</Text>
             <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
               {webPush === 'on' || webPush === 'off' ? (
                 <View style={styles.row}>
@@ -166,10 +141,10 @@ export default function NotificationsSettingsScreen() {
 
         {Platform.OS !== 'web' && (
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>ALERTS</Text>
+          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>On this phone</Text>
           <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
             <View style={styles.row}>
-              <Text style={[styles.rowText, { color: theme.text }]}>Enable Local Reminders</Text>
+              <Text style={[styles.rowText, { color: theme.text }]}>Task reminders</Text>
               <Switch value={pushEnabled} onValueChange={handleTogglePush} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
             </View>
           </View>
@@ -178,40 +153,15 @@ export default function NotificationsSettingsScreen() {
         )}
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>DAILY SUMMARY</Text>
-          <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
-            <View style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }]}>
-              <Text style={[styles.rowText, { color: theme.text }]}>Daily Agenda Summary</Text>
-              <Switch value={dailySummaryEnabled} onValueChange={handleToggleDailySummary} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
-            </View>
-            
-            {dailySummaryEnabled && (
-              <View style={[styles.row, { paddingVertical: 12 }]}>
-                <Text style={[styles.rowText, { color: theme.text }]}>Summary Time</Text>
-                <DateTimePicker
-                  value={dailySummaryTime}
-                  mode="time"
-                  display="compact"
-                  onChange={handleTimeChange}
-                />
-              </View>
-            )}
-          </View>
-          <Text style={[styles.footerText, { color: theme.textSecondary }]}>
-            Receive a daily push notification summarizing your upcoming tasks.
-          </Text>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>AUTO PUSH</Text>
+          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>Unfinished tasks</Text>
           <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
             <View style={styles.row}>
-              <Text style={[styles.rowText, { color: theme.text }]}>Auto-push Tasks</Text>
+              <Text style={[styles.rowText, { color: theme.text }]}>Move to the next day</Text>
               <Switch value={autoPushEnabled} onValueChange={handleToggleAutoPush} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
             </View>
           </View>
           <Text style={[styles.footerText, { color: theme.textSecondary }]}>
-            Undone tasks from earlier days move to today, as soon as the day changes.
+            Tasks you didn’t finish move to today when the day changes.
           </Text>
         </View>
       </ScrollView>

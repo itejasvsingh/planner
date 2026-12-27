@@ -9,13 +9,13 @@ import { cycleRange, elapsedDays } from '@/lib/finance-analysis';
 /** How far back the stepper goes (two years of salary cycles). */
 export const OLDEST_CYCLE = -23;
 
-const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const short = (d: Date) => d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
 
 /** The cycle's name: "This cycle", "Last cycle", or the month it started in. */
 export function cycleName(payday: number, offset: number) {
   if (offset === 0) return 'This cycle';
   if (offset === -1) return 'Last cycle';
-  return cycleRange(payday, offset).start.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  return cycleRange(payday, offset).start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 }
 
 /** ‹ This cycle › — steps through salary cycles; shared by Overview and Analysis. */

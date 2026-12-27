@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { View, StyleSheet, Modal, KeyboardAvoidingView, Platform, Animated, Switch, ScrollView } from 'react-native';
+import { View, StyleSheet, Modal, KeyboardAvoidingView, Animated, Switch, ScrollView } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Calendar, Wallet, Target, X, Plus, Trash2, CheckCircle2, Circle } from 'lucide-react-native';
@@ -233,14 +233,13 @@ export default function ItemModal({ visible, onClose, initialItem, defaultDate, 
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => !saving && onClose()}>
       <KeyboardAvoidingView 
         style={[styles.overlay, { justifyContent: 'flex-end' }]} 
-        // Android resizes the window for the keyboard itself; shifting again made the whole sheet jump
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={() => !saving && onClose()} />
         
         <Animated.View style={[styles.sheet, { backgroundColor: theme.background, transform: [{ translateY: slideAnim }] }]}>
           <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.text }]}>{initialItem ? 'Edit Item' : 'Add New'}</Text>
+            <Text style={[styles.title, { color: theme.text }]}>{initialItem ? (activeTab === 'goal' ? 'Edit goal' : activeTab === 'expense' ? 'Edit expense' : 'Edit task') : 'Add new'}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close editor" disabled={saving} onPress={onClose} hitSlop={10} style={[styles.closeBtn, { backgroundColor: theme.backgroundMuted }]}>
               <X color={theme.textSecondary} size={20} />
             </Pressable>

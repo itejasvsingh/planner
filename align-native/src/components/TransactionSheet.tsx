@@ -1,4 +1,4 @@
-import { Modal, View, ScrollView, Platform, KeyboardAvoidingView } from 'react-native';
+import { Modal, View, ScrollView, KeyboardAvoidingView } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Colors, Radius, Type } from '@/constants/theme';
@@ -222,16 +222,15 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
 
 
     return (
-        <Modal visible={visible} animationType="slide" transparent>
+        <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
             <KeyboardAvoidingView 
-                // Android resizes the window for the keyboard itself; shifting again made the whole sheet jump
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior="padding"
                 style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
             >
                 <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 32, maxHeight: '92%' }}>
                     
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                        <Text style={[Type.title, { color: c.text }]}>{item ? 'Edit Transaction' : 'New Transaction'}</Text>
+                        <Text style={[Type.title, { color: c.text }]}>{item ? 'Edit transaction' : 'New transaction'}</Text>
                         <Pressable onPress={onClose} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: c.backgroundMuted, borderRadius: Radius.pill }}>
                             <X color={c.textSecondary} size={18} />
                         </Pressable>
@@ -501,7 +500,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                             disabled={!canSave}
                         >
                             <Text style={[Type.label, { color: canSave ? c.onAccent : c.textTertiary, fontWeight: '700', fontSize: 15 }]}>
-                                {item ? 'Save Changes' : 'Add Transaction'}
+                                {item ? 'Save changes' : 'Add Transaction'}
                             </Text>
                         </Pressable>
                     </View>

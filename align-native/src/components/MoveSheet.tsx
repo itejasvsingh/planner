@@ -29,7 +29,7 @@ export default function MoveSheet({ item, today, onMove, onPick, onClose }: {
               {moveOptions(today, itemDateKey(item)).map(o => (
                 <Pressable key={o.key} accessibilityRole="button" onPress={() => onMove(item, o.key)} style={[styles.option, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
                   <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>{o.label}</Text>
-                  <Text style={{ color: c.textTertiary, fontSize: 13 }}>{parseDateKey(o.key).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</Text>
+                  <Text style={{ color: c.textTertiary, fontSize: 13 }}>{parseDateKey(o.key).toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}</Text>
                 </Pressable>
               ))}
               <Pressable accessibilityRole="button" onPress={() => onPick(item)} style={[styles.option, { backgroundColor: c.accentSoft, borderColor: c.accentSoft }]}>

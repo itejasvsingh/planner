@@ -130,14 +130,17 @@ export async function POST(req: Request) {
         if (!parsedItems.length) {
             const isExpense = /debited|spent|paid|bought|buy|sent|deducted|cost|bill|food|groceries|coffee|lunch|dinner/i.test(text);
             const isIncome = /salary|credited|received|bonus|earned|deposit/i.test(text);
-            const amountMatch = text.match(/(?:₹|rs\.?|inr|\$)\s*([\d,]+\.?\d*)/i) || text.match(/([\d,]+\.?\d*)\s*(?:INR|Rs|bucks|dollars)/i);
+            const amountMatch = text.match(/(?:₹|rs\.?|inr|\$)\s*([\d,]+\.?\d*)/i) || text.match(/([\d,]+\.?\d*)\s*(?:INR|Rs|bucks|dollars)/i)
+                // "coffee 80": a bare number at the end
+                || text.match(/\s([\d,]{2,}(?:\.\d{1,2})?)\s*$/);
 
             if ((isExpense || isIncome) && amountMatch) {
                 const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
                 const title = text
                     .replace(/(?:₹|rs\.?|inr|\$)\s*[\d,]+\.?\d*/gi, '')
                     .replace(/[\d,]+\.?\d*\s*(?:INR|Rs|bucks|dollars)/gi, '')
-                    .replace(/debited|spent|paid|bought|buy|for|at/gi, '')
+                    .replace(/\s[\d,]{2,}(?:\.\d{1,2})?\s*$/, '')
+                    .replace(/\b(?:debited|spent|paid|bought|buy|for|at)\b/gi, '')
                     .trim() || (isExpense ? 'Expense' : 'Income');
 
                 parsedItems.push({

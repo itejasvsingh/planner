@@ -286,7 +286,7 @@ export default function LoginScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.background, paddingTop: topPadding }]}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
           {showTabs ? (
             <View style={[styles.tabBar, { backgroundColor: theme.backgroundMuted, borderColor: theme.border }]}>
@@ -328,6 +328,7 @@ export default function LoginScreen() {
                   const digits = t.replace(/\D/g, '').slice(0, CODE_LEN);
                   setCode(digits);
                   if (error) setError(null);
+                  if (digits.length === CODE_LEN && !busy) void submitCode(digits);
                 }}
                 placeholder="••••••"
                 placeholderTextColor={theme.textSecondary}

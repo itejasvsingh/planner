@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, CreditCard, EyeOff, Eye, Pencil, Trash2 } from 'lucide-react-native';
 import { Text, TextInput } from '@/components/ui/text';
@@ -138,7 +138,7 @@ export default function CardSheet({ phone, card, visible, onClose, onEditTransac
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.background, paddingTop: insets.top }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.background, paddingTop: insets.top }}>
         <View style={styles.bar}>
           <Pressable accessibilityRole="button" accessibilityLabel="Back to cards" onPress={onClose} hitSlop={8} style={styles.back}>
             <ChevronLeft color={c.accent} size={24} />
@@ -170,7 +170,7 @@ export default function CardSheet({ phone, card, visible, onClose, onEditTransac
                   {field('Amount due', form.totalDue, v => setForm({ ...form, totalDue: v }), { placeholder: '0', numeric: true })}
                   {field('Minimum due', form.minDue, v => setForm({ ...form, minDue: v }), { placeholder: 'Optional', numeric: true })}
                   <Text style={{ color: c.textSecondary, fontSize: 13, fontWeight: '600' }}>Due date</Text>
-                  <DatePick value={dateOf(form.dueDate)} onChange={d => setForm({ ...form, dueDate: keyOf(d) })} mode="future" />
+                  <DatePick value={form.dueDate ? dateOf(form.dueDate) : null} onChange={d => setForm({ ...form, dueDate: keyOf(d) })} mode="future" />
                 </>
               )}
               {!!error && <Text accessibilityRole="alert" style={{ color: c.expense }}>{error}</Text>}

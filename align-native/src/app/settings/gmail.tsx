@@ -185,15 +185,6 @@ export default function GmailScreen() {
           <Text style={{ color: note.ok ? c.income : c.warning, fontSize: 13, fontWeight: '600' }}>{note.text}</Text>
         )}
 
-      {hintStatus?.lastGeneratorRun && (
-        <Text style={{ color: c.textTertiary, fontSize: 12, marginTop: 8 }}>
-          Generator: tried {hintStatus.lastGeneratorRun.triedCount} hints{" "}
-          {hintStatus.lastGeneratorRun.result === 'unlocked' && <Text style={{ color: c.income }}>unlocked</Text>}
-          {hintStatus.lastGeneratorRun.result === 'missed' && <Text style={{ color: c.warning }}>missed</Text>}
-          {hintStatus.lastGeneratorRun.result === 'not_needed' && <Text style={{ color: c.textSecondary }}>not needed</Text>}
-          {hintStatus.lastGeneratorRun.at && <Text style={{ fontSize: 11 }}>at {new Date(hintStatus.lastGeneratorRun.at).toLocaleDateString()}</Text>}
-        </Text>
-      )}
 
         {loading && !status ? (
           <ActivityIndicator color={c.accent} />
@@ -225,7 +216,7 @@ export default function GmailScreen() {
 
       {connected && hintStatus ? (
         <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
-          <Text style={[styles.title, { color: c.text }]}>Statement password hints</Text>
+          <Text style={[styles.title, { color: c.text }]}>Open locked statements for me</Text>
           <Text style={[styles.sub, { color: c.textSecondary }]}>
             {hintStatus.hasHints
               ? `Saved (${[
@@ -235,7 +226,7 @@ export default function GmailScreen() {
                 ]
                   .filter(Boolean)
                   .join(', ')})`
-              : 'Optional sealed details used only on locked PDFs before manual entry.'}
+              : 'Optional. Banks often make the PDF password from your name, birth date or PAN. Align tries those first, and stores them encrypted.'}
           </Text>
           <TextInput
             accessibilityLabel="Full name on statements"
@@ -248,7 +239,7 @@ export default function GmailScreen() {
           <TextInput
             accessibilityLabel="Date of birth"
             onChangeText={setHintDob}
-            placeholder="DOB (DD/MM/YYYY or YYYY-MM-DD)"
+            placeholder="Date of birth (DD/MM/YYYY)"
             placeholderTextColor={c.textTertiary}
             style={[styles.input, { color: c.text, borderColor: c.border }]}
             value={hintDob}
@@ -264,7 +255,7 @@ export default function GmailScreen() {
           />
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" disabled={savingHints} onPress={() => void onSaveHints()} style={[styles.btn, { backgroundColor: c.accentFill }]}>
-              <Text style={{ color: c.onAccent, fontWeight: '700' }}>{savingHints ? 'Saving…' : 'Save hints'}</Text>
+              <Text style={{ color: c.onAccent, fontWeight: '700' }}>{savingHints ? 'Saving…' : 'Save'}</Text>
             </Pressable>
             {hintStatus.hasHints ? (
               <Pressable accessibilityRole="button" disabled={savingHints} onPress={() => void onClearHints()} style={styles.btn}>

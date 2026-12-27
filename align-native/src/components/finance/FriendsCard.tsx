@@ -7,7 +7,7 @@ import { Radius, Shadow } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { cashbackLabel, fmt, reminderBreakdown, reminderText, type FriendBalance, type HistoryEntry } from '@/lib/splits';
 
-const day = (key: string) => (key ? new Date(`${key}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+const day = (key: string) => (key ? new Date(`${key}T12:00:00`).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' }) : '');
 
 /**
  * Splitwise-style balances: who owes you and whom you owe, across all split expenses, optionally for one group.

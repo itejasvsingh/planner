@@ -97,50 +97,25 @@ export default function SecuritySettingsScreen() {
   return (
     <ScrollView style={[styles.container, { backgroundColor: theme.background }]} contentContainerStyle={styles.content}>
       <View style={styles.group}>
-        <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border, alignItems: 'center', paddingVertical: 24 }]}>
-          <View
-            style={[
-              styles.heroIcon,
-              {
-                backgroundColor: securityActive ? theme.accentFill : theme.backgroundMuted,
-                shadowColor: 'transparent',
-              },
-            ]}>
-            <Shield color={securityActive ? theme.onAccent : theme.text} size={32} />
-          </View>
-          <Text style={[styles.heroTitle, { color: theme.text }]}>Security</Text>
-          <Text style={[styles.heroSub, { color: theme.textSecondary }]}>
-            {securityActive ? 'App Passcode Protection Active' : 'Passcode Protection Disabled'}
-          </Text>
-          <View style={[styles.badge, { backgroundColor: securityActive ? theme.accentSoft : theme.backgroundMuted }]}>
-            <Text style={[styles.badgeText, { color: securityActive ? theme.accent : theme.textSecondary }]}>
-              {securityActive ? 'Protected' : 'Off'}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.group}>
-        <Text style={[styles.groupHeader, { color: theme.textTertiary }]}>APP LOCK</Text>
         <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border }]}>
           <Pressable style={styles.row} onPress={handleToggleSecurity}>
             <View style={[styles.iconBox, { backgroundColor: theme.backgroundMuted }]}>
               <Shield color={theme.text} size={18} />
             </View>
             <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Require Passcode</Text>
-              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>Lock app when closing or in background</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Lock Align</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>When you leave the app</Text>
             </View>
             <Switch value={securityActive} onValueChange={handleToggleSecurity} trackColor={{ false: theme.backgroundMuted, true: theme.accentFill }} ios_backgroundColor={theme.backgroundMuted} />
           </Pressable>
         </View>
         <Text style={[styles.groupFooter, { color: theme.textSecondary }]}>
-          When enabled, Align will require your PIN or biometric authentication whenever the app returns from the background.
+          You’ll need your passcode, fingerprint or face to open Align again. This is separate from your sign-in PIN.
         </Text>
       </View>
 
       <View style={styles.group}>
-        <Text style={[styles.groupHeader, { color: theme.textTertiary }]}>CREDENTIALS & BIOMETRICS</Text>
+        <Text style={[styles.groupHeader, { color: theme.textTertiary }]}>HOW YOU UNLOCK</Text>
         <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border }]}>
           <Pressable
             style={styles.row}
@@ -149,9 +124,9 @@ export default function SecuritySettingsScreen() {
               <Key color={theme.text} size={18} />
             </View>
             <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>{pinSet ? 'Change Passcode' : 'Set Up Passcode'}</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>{pinSet ? 'Change passcode' : 'Set a passcode'}</Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
-                {pinSet ? 'Update 4 or 6-digit Security PIN' : 'Create 4 or 6-digit PIN'}
+                4 or 6 digits
               </Text>
             </View>
             <ChevronRight color={theme.textSecondary} size={20} />
@@ -165,7 +140,7 @@ export default function SecuritySettingsScreen() {
               <Fingerprint color={theme.text} size={18} />
             </View>
             <View style={styles.rowContent}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>{webFaceIdSetupNeeded ? 'Set Up Face ID' : biometricLabel}</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>{webFaceIdSetupNeeded ? 'Set up Face ID' : biometricLabel}</Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
                 {webFaceIdSetupNeeded
                   ? 'Unlock Align with Face ID or Touch ID'
@@ -184,7 +159,7 @@ export default function SecuritySettingsScreen() {
           </Pressable>
         </View>
         <Text style={[styles.groupFooter, { color: theme.textSecondary }]}>
-          Your passcode and biometric credentials remain securely encrypted inside your device hardware keychain.
+          Your passcode stays on this phone.
         </Text>
       </View>
 
@@ -193,13 +168,13 @@ export default function SecuritySettingsScreen() {
           <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderWidth: 1, borderColor: theme.border }]}>
             <Pressable style={[styles.row, { justifyContent: 'center' }]} onPress={handleRemovePIN}>
               <LogOut color={theme.red} size={20} />
-              <Text style={[styles.rowTitle, { color: theme.red, marginLeft: 8, fontWeight: '600' }]}>Remove Passcode</Text>
+              <Text style={[styles.rowTitle, { color: theme.red, marginLeft: 8, fontWeight: '600' }]}>Remove passcode</Text>
             </Pressable>
           </View>
         </View>
       )}
 
-      <Modal visible={isSettingPin} animationType="slide">
+      <Modal visible={isSettingPin} animationType="slide" onRequestClose={() => setIsSettingPin(false)}>
         <LockScreen
           initialStage="choose-length"
           onUnlock={() => {
