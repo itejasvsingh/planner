@@ -6,7 +6,7 @@ import { bankQuery, billQuery, messageText, pdfAttachments, statementPdfQuery, t
 import { isLockedPdf, readStatement } from './statementFile';
 import { breakdownFromText, kindFromPdf } from './statementParse';
 import { importStatementRows, passwordVersion, statementKind, statementMonthsOf, statementSince, statementSlot, type StatementPassword, type StatementState } from './statementAuto';
-import { buildStatementPasswordCandidates, type StatementPasswordHints } from './statementPasswordCandidates';
+import { buildStatementPasswordCandidates, GUESS_VERSION, type StatementPasswordHints } from './statementPasswordCandidates';
 import { isAdEmail, isCardPaymentReceived, parseBankEmail, parseCardBill, readBankEmail } from './emailAlert';
 import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBills';
 import { investQuery, parseInvestment } from './investParse';
@@ -463,14 +463,19 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
       const billIds = new Set<string>(link.statementBillIds6 || []);
       // Card or account, as the opened PDF says: corrects the list in Settings → Gmail
       const kindOf = new Map<string, 'account' | 'card'>();
-      const tried: Record<string, { bank: string; v: number }> = { ...(link.statementTried || {}) };
+      // Better guesses than last time: statements that stayed locked are tried once more
+      const tried: Record<string, { bank: string; v: number }> = link.statementGuessVersion === GUESS_VERSION ? { ...(link.statementTried || {}) } : {};
+      patch.statementGuessVersion = GUESS_VERSION;
       const passwords: Record<string, StatementPassword> = link.statementPasswords || {};
       const status: Record<string, StatementState> = {};
-      // Generator tracking: count how many candidates were tried and the result
-      let generatorUsed = Number(link.statementGeneratorLast?.used ?? 0);
-      let generatorTriedCount = Number(link.statementGeneratorLast?.triedCount ?? 0);
-      let generatorResult: 'unlocked' | 'missed' | 'not_needed' = link.statementGeneratorLast?.result ?? 'not_needed';
-      let generatorAt = link.statementGeneratorLast?.at;
+      // The details the person saved for opening locked statements (name, birth date, PAN), and how the guesses went this time
+      const savedHint = (k: 'fullName' | 'dob' | 'pan') => {
+        try { return link.statementHints?.[k] ? open(link.statementHints[k]) : undefined; } catch { return undefined; }
+      };
+      const hints: StatementPasswordHints = { fullName: savedHint('fullName'), dob: savedHint('dob'), pan: savedHint('pan'), mobile: phone.startsWith('910') ? undefined : phone };
+      const canGuess = !!(hints.fullName || hints.dob || hints.pan);
+      let guesses = 0;
+      let guessed: 'unlocked' | 'missed' | null = null;
       const found = await list(statementPdfQuery(statementSenders, statementAfter), 100);
       const todo = found.ids
         .filter((id) => (!done.has(id) || !billIds.has(id)) && !(tried[id] && passwordVersion(passwords, tried[id].bank.replace(/__card$/, '')) === tried[id].v))
@@ -501,44 +506,32 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
           let opener: string | null = null;
           if (res.status === 'password' && pw) { res = await readStatement(buf, open(pw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'card' : 'account'); }
           if (res.status === 'password' && otherPw) { res = await readStatement(buf, open(otherPw.sealed)); if (res.status !== 'password') opener = statementSlot(bank.id, emailCard ? 'account' : 'card'); }
-          // Fallback: try deterministic password candidates from email hints
-          if (res.status === 'password' && !opener) {
-            const emailCardKind = emailCard ? 'card' : 'account';
-            const targetSlot = statementSlot(bank.id, emailCardKind);
-            const hintLast4 = creditCardOf(text)?.last4 || accountLast4(text) || null;
-            const rawHints = (link.statementHints || {}) as Partial<Record<keyof StatementPasswordHints, string>>;
-            const hints: StatementPasswordHints = {
-              fullName: rawHints.fullName ? open(rawHints.fullName) : undefined,
-              dob: rawHints.dob ? open(rawHints.dob) : undefined,
-              pan: rawHints.pan ? open(rawHints.pan) : undefined,
-              last4: hintLast4 ?? undefined,
-            };
-            const candidates = buildStatementPasswordCandidates({ subject, text, hints, maxCandidates: 20 });
-
-            for (const candidate of candidates) {
-              generatorUsed++;
-              generatorTriedCount++;
-              const attempt = await readStatement(buf, candidate);
-              if (attempt.status !== 'password') {
-                res = attempt;
-                opener = targetSlot;
-                const v = Date.now();
-                const sealedEntry = { sealed: seal(candidate), v, verified: true };
-                passwords[targetSlot] = sealedEntry;
-                patch[`statementPasswords.${targetSlot}`] = sealedEntry;
-                generatorResult = 'unlocked';
-                generatorAt = Date.now();
-                break;
-              }
+          // Still locked: try the passwords this bank is likely to have made from the person's saved details
+          if (res.status === 'password' && canGuess) {
+            const kind = emailCard ? 'card' : 'account';
+            const slot = statementSlot(bank.id, kind);
+            const mentioned = [creditCardOf(text)?.last4, accountLast4(text)];
+            const cards = kind === 'card' ? (await ref.collection('bills').where('issuer', '==', bank.id).get()).docs.map((d) => d.data().last4) : [];
+            const last4s = [...mentioned, ...cards].filter((x): x is string => !!x);
+            let outOfTime = false;
+            for (const guess of buildStatementPasswordCandidates({ bankId: bank.id, kind, hints: { ...hints, last4s } })) {
+              if (Date.now() > deadline - 8_000) { outOfTime = true; break; }
+              guesses++;
+              const attempt = await readStatement(buf, guess);
+              if (attempt.status === 'password') continue;
+              res = attempt;
+              opener = slot;
+              // Kept like a password typed in by hand, so the next statement opens at once
+              passwords[slot] = { sealed: seal(guess), v: Date.now(), verified: true };
+              patch[`statementPasswords.${slot}`] = passwords[slot];
+              break;
             }
-            // If we exhausted all candidates without unlocking
-            if (!opener && generatorResult !== 'unlocked') {
-              generatorResult = 'missed';
-              generatorAt = Date.now();
-            }
+            if (outOfTime) break; // continues in the next check
+            if (opener) guessed = 'unlocked';
+            else if (!guessed) guessed = 'missed';
           }
           // The password that opened it is now known to work
-          if (opener && !passwords[opener]?.verified) patch[`statementPasswords.${opener}.verified`] = true;
+          if (opener && !passwords[opener]?.verified && !patch[`statementPasswords.${opener}`]) patch[`statementPasswords.${opener}.verified`] = true;
           const at = Number(msg.internalDate || Date.now());
           // Once open, the statement itself says whether it is a card or an account statement (and which one), which
           // beats the email's wording; a locked file can only go by the email
@@ -603,9 +596,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
         patch.statementIndex = index.map((x) => (kindOf.has(x.id) ? { ...x, kind: kindOf.get(x.id)! } : x));
       }
       patch.statementTried = tried;
-      // Save generator tracking summary
-      const generatorSummary = { used: generatorTriedCount > 0, triedCount: generatorTriedCount, result: generatorResult, ...(generatorAt ? { at: generatorAt } : {}) };
-      patch.statementGeneratorLast = generatorSummary;
+      if (guessed) patch.statementGeneratorLast = { used: true, triedCount: guesses, result: guessed, at: Date.now() };
       for (const [b, st] of Object.entries(status)) patch[`statementStatus.${b}`] = st;
     }
 

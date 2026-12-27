@@ -163,8 +163,8 @@ export default function GmailScreen() {
     }
   };
   const onSaveHints = () =>
-    updateHints(() => gmailSaveStatementHints({ fullName: hintName || null, dob: hintDob || null, pan: hintPan || null }), 'Statement hints saved.');
-  const onClearHints = () => updateHints(gmailClearStatementHints, 'Statement hints removed.');
+    updateHints(() => gmailSaveStatementHints({ fullName: hintName || null, dob: hintDob || null, pan: hintPan || null }), 'Saved. Align is trying your locked statements now; check Wallet in a minute.');
+  const onClearHints = () => updateHints(gmailClearStatementHints, 'Removed.');
 
   const connected = status?.connected ? status : null;
 
@@ -220,18 +220,18 @@ export default function GmailScreen() {
           <Text style={[styles.sub, { color: c.textSecondary }]}>
             {hintStatus.hasHints
               ? `Saved (${[
-                  hintStatus.fields.fullName && 'Name',
-                  hintStatus.fields.dob && 'DOB',
+                  hintStatus.fields.fullName && 'name',
+                  hintStatus.fields.dob && 'birth date',
                   hintStatus.fields.pan && 'PAN',
                 ]
                   .filter(Boolean)
                   .join(', ')})`
-              : 'Optional. Banks often make the PDF password from your name, birth date or PAN. Align tries those first, and stores them encrypted.'}
+              : 'Banks make the PDF password from your name, birth date, PAN or card number. Save these once and Align works it out. Stored encrypted.'}
           </Text>
           <TextInput
             accessibilityLabel="Full name on statements"
             onChangeText={setHintName}
-            placeholder="Full name on statements"
+            placeholder="Name as the bank has it"
             placeholderTextColor={c.textTertiary}
             style={[styles.input, { color: c.text, borderColor: c.border }]}
             value={hintName}
@@ -239,6 +239,7 @@ export default function GmailScreen() {
           <TextInput
             accessibilityLabel="Date of birth"
             onChangeText={setHintDob}
+            keyboardType="numbers-and-punctuation"
             placeholder="Date of birth (DD/MM/YYYY)"
             placeholderTextColor={c.textTertiary}
             style={[styles.input, { color: c.text, borderColor: c.border }]}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { CreditCard, FileLock2, Landmark, Search } from 'lucide-react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
@@ -34,6 +35,7 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
   onChanged?: () => void;
 }) {
   const c = useTheme();
+  const router = useRouter();
   const [lists, setLists] = useState<StatementLists | null>(null);
   const [editing, setEditing] = useState<string | null>(null); // "<bank>:<kind>"
   const [value, setValue] = useState('');
@@ -248,6 +250,9 @@ export default function StatementPasswords({ refreshKey, mode = 'settings', onCh
           Enter the PDF password your bank uses. Align checks it opens the statement, then reads it for you.
         </Text>
         <View style={[styles.list, { borderColor: c.border }]}>{pending.map(row)}</View>
+        <Pressable accessibilityRole="button" onPress={() => router.push('/settings/gmail')} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
+          <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>Let Align work it out</Text>
+        </Pressable>
         {!!note && <Text accessibilityLiveRegion="polite" style={{ color: c.textSecondary, fontSize: 13 }}>{note}</Text>}
       </View>
     );

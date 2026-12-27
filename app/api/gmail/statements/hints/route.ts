@@ -1,8 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { FieldPath } from 'firebase-admin/firestore';
 import { requestUser } from '../../../../../lib/requestUser';
 import { db, FieldValue } from '../../../../../lib/firebase';
 import { open, seal } from '../../../../../lib/secretBox';
+import { isPan, parseDob } from '../../../../../lib/statementPasswordCandidates';
+import { readInBackground } from '../../../../../lib/statementReader';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 type HintKey = 'fullName' | 'dob' | 'pan';
 type HintsPayload = {
@@ -130,8 +135,10 @@ export async function POST(req: NextRequest) {
     const pan = normalizeField(body.pan, 16)?.toUpperCase() || null;
 
     if (!fullName && !dob && !pan) {
-      return NextResponse.json({ error: 'Enter at least one hint to save.' }, { status: 400 });
+      return NextResponse.json({ error: 'Type at least one of them.' }, { status: 400 });
     }
+    if (dob && !parseDob(dob)) return NextResponse.json({ error: 'Type the date of birth as DD/MM/YYYY, e.g. 14/05/1998.' }, { status: 400 });
+    if (pan && !isPan(pan)) return NextResponse.json({ error: 'A PAN looks like ABCDE1234F.' }, { status: 400 });
 
     const existing = (snap.data()?.statementHints || {}) as Partial<Record<HintKey, string>>;
     const nextHints: Partial<Record<HintKey, string>> = { ...existing };
@@ -149,6 +156,9 @@ export async function POST(req: NextRequest) {
     );
     await cleanupDottedLegacyFields(ref);
 
+    // Try the locked statements with these straight away
+    const started = Date.now();
+    after(() => readInBackground(user.phone, started));
     const updated = await ref.get();
     return NextResponse.json({ ok: true, ...formatStatus(updated.data()) });
   } catch (e) {

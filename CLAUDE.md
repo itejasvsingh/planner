@@ -192,3 +192,6 @@
   on Android too (settings pages get it from `settings/_layout.tsx`; the quick-add bar uses `lib/use-keyboard-height.ts`), and every `Modal` needs `onRequestClose` for the back button.
   The tab bar is solid on Android (blur let lists show through). `ScreenHeader` is one row: title, actions, account button (opens Settings; there is no side menu). Quick add is only a button on Wallet and Invest.
   Dates read "27 Dec" (`en-GB`), times "1:06 PM" (`clock` in `lib/dates.ts`). Wallet → Accounts → tap one = `AccountSheet.tsx`; `MissingBalances.tsx` asks once for balances alerts never quote.
+- Statement password guesses (`lib/statementPasswordCandidates.ts`, pure; Settings → Gmail → "Open locked statements for me", `/api/gmail/statements/hints`): only for the person's own statements, from the name, birth date and
+  PAN they save (sealed in `gmail_links.statementHints`), card digits from the email or known bills, and their mobile number. The bank's likely format first, then the other real combinations (max 60, never generic words). One that
+  opens a PDF is saved as that bank's password. Bump `GUESS_VERSION` when the combinations change so locked statements are tried again. Customer-ID passwords (HDFC accounts, IDBI, YES) can't be guessed: typed by hand.
