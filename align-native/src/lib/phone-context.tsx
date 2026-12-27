@@ -4,11 +4,13 @@ import { onAuthStateChanged, signInWithCustomToken, signOut, type User } from 'f
 
 import { auth } from '@/lib/firebase';
 import { isValidPhone, normalizePhone } from '@/lib/phone';
+import { clearDevice } from '@/lib/sign-out';
 import { getItem, PHONE_KEY, removeItem, setItem } from '@/lib/storage';
 
 const API_BASE = Platform.OS === 'web' ? '' : process.env.EXPO_PUBLIC_API_URL || '';
 // The number from the last verified sign-in on this device (set only from the token's phone claim).
 const VERIFIED_PHONE_KEY = 'align_verified_phone';
+const LAST_EMAIL_KEY = 'align_last_email';
 
 type Result = { ok: true } | { ok: false; message: string };
 
@@ -17,21 +19,17 @@ type PhoneContextValue = {
   /** The signed-in user's verified WhatsApp number (what their data is stored under), or null. */
   phone: string | null;
   firebaseUser: User | null;
-  /** Signed in with Google but no verified number yet. */
-  needsPhoneSetup: boolean;
-  /** The number used last on this device, to prefill the sign-in form. */
-  lastPhone: string | null;
-  /** Sign in with a locally verified phone (PIN login) without a server call. */
-  loginWithLocalPhone: (phone: string) => void;
-  /** Sends a 6-digit code on WhatsApp. `template` false means it only arrives after messaging Align once. */
-  sendCode: (raw: string) => Promise<({ ok: true; template: boolean }) | { ok: false; message: string; whatsappUnavailable?: boolean }>;
-  /** Checks the code: signs in with the number, or links it to the signed-in Google account. */
+  /** The email used last on this device, to prefill the sign-in form. */
+  lastEmail: string | null;
+  /** Signed in: sends a 6-digit code to the WhatsApp number being added. `template` false means it only arrives after messaging Align once. */
+  sendCode: (raw: string) => Promise<({ ok: true; template: boolean }) | { ok: false; message: string }>;
+  /** Checks the code and adds the number to this account (it never signs anyone in). */
   verifyCode: (raw: string, code: string) => Promise<Result>;
-  /** Fallback sign-in with the account's PIN when WhatsApp is unavailable. */
-  verifyPinLogin: (raw: string, pin: string) => Promise<Result>;
-  /** Backup sign-in: a 6-digit code emailed to the address (no WhatsApp number needed). */
+  /** Sign in: a 6-digit code emailed to the address. */
   sendEmailCode: (email: string) => Promise<{ ok: true } | { ok: false; message: string }>;
   verifyEmailCode: (email: string, code: string) => Promise<Result>;
+  /** Sign in with the account's email and PIN. */
+  signInWithPin: (email: string, pin: string) => Promise<Result>;
   /** Adds an email to the signed-in account (after sendEmailCode), so it signs in to this same account. */
   linkEmail: (email: string, code: string) => Promise<Result>;
   logout: () => Promise<void>;
@@ -54,25 +52,24 @@ async function post(path: string, body: unknown, idToken?: string): Promise<any>
 }
 
 /**
- * Who is signed in. Access to data comes only from Firebase sign-in: a WhatsApp number counts once the server
- * has checked a code sent to it, and reaches the app as the `phone` claim on the user's token. The number
- * saved on the device is only used to prefill the form and to keep working offline.
+ * Who is signed in. People sign in with their email (a code, or a PIN); the server's token carries the number their data
+ * is filed under as the `phone` claim: a stand-in for an email-only account, the real one once a WhatsApp number is added.
+ * The number saved on the device only keeps the app working offline.
  */
 export function PhoneProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [phone, setPhone] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [needsPhoneSetup, setNeedsPhoneSetup] = useState(false);
-  const [lastPhone, setLastPhone] = useState<string | null>(null);
+  const [lastEmail, setLastEmail] = useState<string | null>(null);
 
   const applyUser = useCallback(async (user: User | null) => {
     setFirebaseUser(user);
     if (!user) {
       setPhone(null);
-      setNeedsPhoneSetup(false);
       return;
     }
     let verified: string | null = null;
+    let offline = false;
     try {
       // Read the `phones` claim and pick a real number over a 910… email stand-in.
       const res = await Promise.race([
@@ -90,23 +87,24 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       // after a custom-token sign-in; individual screens read it from their own token result.
     } catch {
       // Offline with an expired token: the number saved at sign-in still identifies this user's data.
+      offline = true;
       verified = await getItem(VERIFIED_PHONE_KEY);
     }
     if (verified) {
       await setItem(PHONE_KEY, verified);
       await setItem(VERIFIED_PHONE_KEY, verified);
-      setLastPhone(verified);
     } else {
       await removeItem(VERIFIED_PHONE_KEY);
     }
     setPhone(verified);
-    setNeedsPhoneSetup(!verified);
+    // Signed in to Firebase without an account of ours (the old Google sign-in): nothing to show, so start over
+    if (!verified && !offline) await signOut(auth).catch(() => {});
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     let authKnown = false;
-    void getItem(PHONE_KEY).then((p) => !cancelled && p && setLastPhone(p));
+    void getItem(LAST_EMAIL_KEY).then((e) => !cancelled && e && setLastEmail(e));
     // Signed in on this device before: open straight away and confirm in the background. Confirming needs
     // Firebase to restore the session and often refresh the token over the network, which held the splash
     // screen. Data access is still decided by the server's rules; if the session is gone, applyUser(null)
@@ -131,43 +129,44 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   const sendCode = useCallback(async (raw: string) => {
     const cleaned = normalizePhone(raw);
-    if (!isValidPhone(cleaned) || cleaned === 'guest') return { ok: false as const, message: 'Enter your WhatsApp number, e.g. 9876543210.' };
-    const res = await post('/api/auth/code', { phone: cleaned });
+    if (!isValidPhone(cleaned)) return { ok: false as const, message: 'Enter your WhatsApp number, e.g. 9876543210.' };
+    const res = await post('/api/auth/code', { phone: cleaned }, await auth.currentUser?.getIdToken());
     if (res.status === 'sent') return { ok: true as const, template: !!res.template };
-    return { ok: false as const, message: String(res.message || 'Could not send the code.'), whatsappUnavailable: res._http === 502 };
+    return { ok: false as const, message: String(res.message || 'Could not send the code.') };
   }, []);
 
-  const finishPhoneAuth = useCallback(
-    async (path: string, body: Record<string, unknown>, fallbackError: string): Promise<Result> => {
-      const current = auth.currentUser;
-      const res = await post(path, body, current ? await current.getIdToken() : undefined);
-      try {
-        if (res.status === 'ok' && res.token) {
-          await signInWithCustomToken(auth, String(res.token));
-          return { ok: true };
-        }
-        if (res.status === 'linked' && current) {
-          await current.getIdToken(true); // pick up the new phone claim
-          await applyUser(current);
-          return { ok: true };
-        }
-      } catch {
-        return { ok: false, message: 'Could not finish signing in. Try again.' };
+  const verifyCode = useCallback(async (raw: string, code: string): Promise<Result> => {
+    const current = auth.currentUser;
+    if (!current) return { ok: false, message: 'Sign in first.' };
+    const res = await post('/api/auth/verify', { phone: normalizePhone(raw), code }, await current.getIdToken());
+    if (res.status !== 'linked') return { ok: false, message: String(res.message || 'That code did not work.') };
+    try {
+      const fresh = await signInWithCustomToken(auth, String(res.token));
+      await applyUser(fresh.user);
+      return { ok: true };
+    } catch {
+      return { ok: false, message: 'Your number is linked. Close Align and open it again to see everything.' };
+    }
+  }, [applyUser]);
+
+  const rememberEmail = useCallback((email: string) => {
+    setLastEmail(email);
+    void setItem(LAST_EMAIL_KEY, email);
+  }, []);
+
+  const signInWithPin = useCallback(async (email: string, pin: string): Promise<Result> => {
+    const res = await post('/api/auth/pin', { identifier: email.trim(), pin });
+    try {
+      if (res.customToken) {
+        await signInWithCustomToken(auth, String(res.customToken));
+        rememberEmail(email.trim());
+        return { ok: true };
       }
-      return { ok: false, message: String(res.message || fallbackError) };
-    },
-    [applyUser],
-  );
-
-  const verifyCode = useCallback(
-    (raw: string, code: string) => finishPhoneAuth('/api/auth/verify', { phone: normalizePhone(raw), code }, 'That code did not work.'),
-    [finishPhoneAuth],
-  );
-
-  const verifyPinLogin = useCallback(
-    (raw: string, pin: string) => finishPhoneAuth('/api/auth/pin', { phone: normalizePhone(raw), pin }, "That PIN didn't work."),
-    [finishPhoneAuth],
-  );
+    } catch {
+      return { ok: false, message: 'Could not finish signing in. Try again.' };
+    }
+    return { ok: false, message: String(res.error || res.message || 'Incorrect email or PIN.') };
+  }, [rememberEmail]);
 
   const sendEmailCode = useCallback(async (email: string) => {
     const res = await post('/api/auth/email/code', { email: email.trim() });
@@ -180,13 +179,14 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     try {
       if (res.status === 'ok' && res.token) {
         await signInWithCustomToken(auth, String(res.token));
+        rememberEmail(email.trim());
         return { ok: true };
       }
     } catch {
       return { ok: false, message: 'Could not finish signing in. Try again.' };
     }
     return { ok: false, message: String(res.message || 'That code did not work.') };
-  }, []);
+  }, [rememberEmail]);
 
   const linkEmail = useCallback(async (email: string, code: string): Promise<Result> => {
     const current = auth.currentUser;
@@ -203,6 +203,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   }, [applyUser]);
 
   const logout = useCallback(async () => {
+    // While still signed in: send what's unsent, stop this phone's SMS and notifications, forget what's saved here
+    await clearDevice(phone);
     try {
       await signOut(auth);
     } catch (e) {
@@ -212,21 +214,11 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     await removeItem(VERIFIED_PHONE_KEY);
     setPhone(null);
     setFirebaseUser(null);
-    setNeedsPhoneSetup(false);
-  }, []);
-
-  /** Sign in with a locally verified phone (PIN login) without a server call. */
-  const loginWithLocalPhone = useCallback((phoneNumber: string) => {
-    setPhone(phoneNumber);
-    setNeedsPhoneSetup(false);
-    try { setItem(PHONE_KEY, phoneNumber); } catch {}
-    try { setItem(VERIFIED_PHONE_KEY, phoneNumber); } catch {}
-    setLastPhone(phoneNumber);
-  }, []);
+  }, [phone]);
 
   const value = useMemo(
-    () => ({ ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout, loginWithLocalPhone }),
-    [ready, phone, firebaseUser, needsPhoneSetup, lastPhone, sendCode, verifyCode, verifyPinLogin, sendEmailCode, verifyEmailCode, linkEmail, logout, loginWithLocalPhone],
+    () => ({ ready, phone, firebaseUser, lastEmail, sendCode, verifyCode, sendEmailCode, verifyEmailCode, signInWithPin, linkEmail, logout }),
+    [ready, phone, firebaseUser, lastEmail, sendCode, verifyCode, sendEmailCode, verifyEmailCode, signInWithPin, linkEmail, logout],
   );
 
   return <PhoneContext.Provider value={value}>{children}</PhoneContext.Provider>;

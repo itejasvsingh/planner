@@ -52,7 +52,7 @@ export default function SettingsLayout() {
         <Stack.Screen name="security" options={{ title: 'App lock' }} />
         <Stack.Screen name="whatsapp" options={{ title: 'WhatsApp' }} />
         <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
-        <Stack.Screen name="link" options={{ title: 'Linked sign-ins' }} />
+        <Stack.Screen name="link" options={{ title: 'Your account' }} />
         <Stack.Screen name="data" options={{ title: 'Your data' }} />
         <Stack.Screen name="sms" options={{ title: 'Bank SMS' }} />
         <Stack.Screen name="import" options={{ title: 'Import a statement' }} />

@@ -8,9 +8,17 @@ import type { AccountBalance, CardSummary } from '@/lib/gmail-connect';
 type Item = { type?: string; cardLast4?: string | null; accountLast4?: string | null; date?: string | null; time?: string | null; amount?: number | string | null };
 
 type Named = { last4?: string | null; bankName?: string; issuerName?: string; name?: string };
-// Same keys the Cards page always matched on: an account by its digits or bank, a card by its digits or issuer
+// An account is matched by its digits, or its bank when an alert gave none
 const accountId = (x: Named) => x.last4 || x.bankName || x.name;
-const cardId = (x: Named) => x.last4 || x.issuerName || x.name;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const dayKey = (ms: number) => new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+/** The day a card's new spends start: its statement date, as the server works it out (lib/moneyAccounts.ts cardSummaries). */
+function spendsCountFrom(card: Pick<CardSummary, 'statementDate' | 'dueDate'>, now = Date.now()): string {
+  if (card.statementDate) return card.statementDate;
+  if (card.dueDate) return dayKey(Date.parse(`${card.dueDate}T00:00:00Z`) - 20 * 86400_000);
+  return dayKey(now - 30 * 86400_000);
+}
 
 function stamp(item: Item): number | null {
   if (!item.date) return null;
@@ -37,10 +45,23 @@ export function adjustBalances(baseAccounts: AccountBalance[], baseCards: CardSu
       if (item.type === 'expense' || item.type === 'transfer') { acc.balance -= amt; acc.applied += 1; }
       if (item.type === 'income' || item.type === 'deposit') { acc.balance += amt; acc.applied += 1; }
     }
-    const card = item.cardLast4 ? cards.find(c => cardId(c as unknown as Named) === item.cardLast4) : undefined;
-    if (card && ts > card.paidSince) {
-      if (item.type === 'expense') card.outstanding = (card.outstanding || 0) + amt;
-      if (item.type === 'income' || item.type === 'transfer' || item.type === 'deposit') card.outstanding = Math.max(0, (card.outstanding || 0) - amt);
+  }
+  // Card: what's unpaid on the statement plus every spend since it (less refunds), added up afresh from the live items.
+  // The server's `outstanding` already contains the spends it knew of (`spentSince`), so they are never added on top.
+  if (items.length) {
+    for (const card of cards) {
+      if (!card.last4) continue;
+      const since = spendsCountFrom(card);
+      let spent = 0;
+      for (const item of items) {
+        if (item.cardLast4 !== card.last4 || !item.date || item.date < since) continue;
+        const amt = Number(item.amount) || 0;
+        if (item.type === 'expense') spent += amt;
+        else if (item.type === 'income') spent -= amt;
+      }
+      const unpaid = Math.max(0, (card.outstanding || 0) - (card.spentSince || 0));
+      card.spentSince = r2(Math.max(0, spent));
+      card.outstanding = r2(unpaid + card.spentSince);
     }
   }
   // Accounts the user unticked stay listed but are left out of the total (and so of net worth)

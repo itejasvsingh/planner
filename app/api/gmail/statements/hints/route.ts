@@ -4,6 +4,7 @@ import { requestUser } from '../../../../../lib/requestUser';
 import { db, FieldValue } from '../../../../../lib/firebase';
 import { open, seal } from '../../../../../lib/secretBox';
 import { isPan, parseDob } from '../../../../../lib/statementPasswordCandidates';
+import { retryLockedStatements } from '../../../../../lib/gmail';
 import { readInBackground } from '../../../../../lib/statementReader';
 
 export const dynamic = 'force-dynamic';
@@ -150,11 +151,11 @@ export async function POST(req: NextRequest) {
     await ref.set(
       {
         statementHints: nextHints,
-        statementTried: FieldValue.delete(),
       },
       { merge: true }
     );
     await cleanupDottedLegacyFields(ref);
+    await retryLockedStatements(user.phone);
 
     // Try the locked statements with these straight away
     const started = Date.now();

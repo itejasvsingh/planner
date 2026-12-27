@@ -35,9 +35,8 @@ export default function PrivacyPage() {
 
       <Section title="What Align collects">
         <ul>
-          <li><b>Your WhatsApp number</b>, to sign you in (with a one-time code sent on WhatsApp) and to keep your data together.</li>
-          <li><b>Your Google name and email</b>, if you sign in with Google.</li>
-          <li><b>Your email address</b>, if you sign in with an emailed code or add an email to your account: used to send the code and to open the same account when you use it.</li>
+          <li><b>Your email address</b>, to sign you in with an emailed code (or a PIN you set) and to keep your data together.</li>
+          <li><b>Your WhatsApp number</b>, if you add it: so the WhatsApp bot knows which account your messages belong to. It is checked with a one-time code and cannot sign in.</li>
           <li><b>What you add</b>: tasks, goals, expenses, income, budgets, categories and settings.</li>
           <li><b>Messages you send the Align WhatsApp bot</b>, including voice notes and receipt photos, so it can add or answer things for you.</li>
           <li><b>Mutual fund confirmations</b>: when you use SMS auto-import or connect Gmail, a purchase, SIP or redemption message from a fund house, CAMS, KFintech or an investing app updates your holdings. Only the fund name, units and amounts are kept, never the message, and it is never sent to AI.</li>
@@ -52,7 +51,7 @@ export default function PrivacyPage() {
       </Section>
 
       <Section title="Gmail and other Google user data">
-        <p>If you choose to connect Gmail, Align asks Google for read-only access (it cannot send, change or delete email). Google describes this permission as viewing your email, because Gmail has no narrower option. Align itself:</p>
+        <p>If you choose to connect Gmail (one or two accounts), Align asks Google for read-only access (it cannot send, change or delete email). Google describes this permission as viewing your email, because Gmail has no narrower option. Align itself:</p>
         <ul>
           <li>only opens emails from bank and card senders (transaction alerts and statements);</li>
           <li>extracts transaction details (amount, date, merchant, reference, account type) and saves those as transactions in your Align account;</li>
@@ -98,7 +97,7 @@ export default function PrivacyPage() {
           saved reminders, your Gmail connection (and Align&apos;s access at Google) and your sign-in from Align&apos;s live
           database straight away, and it cannot be undone. You can also delete items one by one, turn off SMS or email import,
           and disconnect Gmail at any time. If you can&apos;t use the app, email <a href={`mailto:${CONTACT}`}>{CONTACT}</a> from
-          the number or email you sign in with and your account will be deleted.
+          the email you sign in with and your account will be deleted.
         </p>
       </Section>
 

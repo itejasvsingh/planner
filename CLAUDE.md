@@ -19,28 +19,26 @@
   free-plan queue held jobs for hours.)
 ## Data access and sign-in
 
-- Firestore rules are owner-only. The app reaches data only when signed in to Firebase: WhatsApp-number users
-  through `/api/auth/code` + `/api/auth/verify` (a code sent on WhatsApp; the custom token's `phones` claim lists
-  the number's spellings, matched against `ownerId`), Google users after verifying a number the same way.
+- Firestore rules are owner-only. The app reaches data only when signed in to Firebase, and email is the only way to sign in (the owner's decision, Dec 2026): a 6-digit emailed code or the account's PIN.
+  WhatsApp codes and Google no longer sign anyone in; don't add them back. The custom token's `phones` claim lists the spellings of the number the data is filed under, matched against `ownerId`.
   Never add client writes of `users/<uid>.phone` or rules that allow signed-out access.
-- Tester sign-ins (`testLogins` in `lib/phoneAuth.ts`): `TEST_LOGINS` in Vercel, e.g. `0000000001:482913,0000000002:731946` (fake 10-digit number, no 91 needed : 6-digit code you choose).
-  A tester enters the number and code; no WhatsApp code is sent. Only ten digits starting with `0` (stored as `91` + them) count (no real mobile number can), so it can
-  never open a real person's account; wrong tries are limited to 12 an hour. Unset = off. Remove entries when testing ends.
-- Email sign-in (backup for WhatsApp; `lib/emailAuth.ts`, `lib/emailSend.ts`, `/api/auth/email/{code,verify,link}`, login screen "Use email instead"): a 6-digit code is
-  emailed (hashed in `auth_codes/em_<hash>`, 10 min, 5 tries, rate limits per email/IP and 300 a day overall). Everything is keyed by a phone number, so an email gets
-  a stand-in number (`910` + nine digits, `email_identities`/`email_phones`, server-only) the first time. Needs `SMTP_HOST`, `SMTP_PORT` (465 or 587), `SMTP_USER`, `SMTP_PASS`,
-  `EMAIL_FROM` in Vercel (Gmail: smtp.gmail.com, 465, an app password); without them it says it isn't switched on. These accounts have no WhatsApp link until they add
-  a number. `loginEmail` is the custom claim carrying the email (not `email`, which Firebase reserves).
-- Linking the two (`lib/accountLink.ts`, Settings → Linked sign-ins): an email account verifying a real WhatsApp number while signed in (`/api/auth/verify` with the ID token)
-  moves everything filed under its stand-in number to the real one (`mergeAccounts`: planner_items, preferences/budgets, sessions, money_accounts, gmail_links,
-  push_subscriptions; the real number's version wins on clashes); a real-number account adds an email via `/api/auth/email/link` (an email already owned by another
-  real number is refused; an email-only account behind it is merged in). Only stand-ins are ever merged away. After a code sign-in the number/email live in the
-  verified ID token, not on the stored user, so linking reads `verifyIdToken`'s claims.
+- PIN sign-in (`/api/auth/pin`, email + PIN): wrong tries are limited per account (10 in 15 min, 40 a day, on the normalised email) and per IP. Setting a PIN needs a code sent in the last 10 minutes (`app/reset-pin.tsx`
+  asks for one in place, without signing out). There are no tester logins any more (`TEST_LOGINS` and `LOGIN_PINS` are unused): testers use an email.
+- Email sign-in (`lib/emailAuth.ts`, `lib/emailSend.ts`, `/api/auth/email/{code,verify,link}`): the code is hashed in `auth_codes/em_<hash>` (10 min, 5 tries, rate limits per email/IP and 300 a day overall). Everything is
+  keyed by a phone number, so an email gets a stand-in number (`910` + nine digits, `email_identities`/`email_phones`, server-only) the first time. Needs `SMTP_HOST`, `SMTP_PORT` (465 or 587), `SMTP_USER`, `SMTP_PASS`,
+  `EMAIL_FROM` in Vercel (Gmail: smtp.gmail.com, 465, an app password); without them NOBODY can sign in. `loginEmail` is the custom claim carrying the email (not `email`, which Firebase reserves).
+- Accounts made with a WhatsApp number that have no email yet stay signed in and are asked to add one (`useNeedsEmail` in `lib/linked-email.ts`: Agenda banner, Settings, and Log out is held back). Someone already signed out signs in
+  with an email and adds their old number in Settings → Your account: `mergeAccounts` brings the old data back.
+- Logging out (`lib/sign-out.ts`) sends unsent changes, revokes this phone's SMS key, stops notifications, deletes saved copies and removes the app lock. App lock (`lib/auth.ts`): salted hash not tied to the number, 4 or 6 digits,
+  waits after 5 wrong tries; "Forgot PIN" signs out.
+- Adding a WhatsApp number (Settings → Your account; `/api/auth/code` + `/api/auth/verify`, `lib/phoneAuth.ts`, both need a signed-in ID token): for the bot. `mergeAccounts` (`lib/accountLink.ts`) moves everything filed under
+  the stand-in number to the real one (planner_items, preferences/budgets, sessions, money_accounts, gmail_links, push_subscriptions, PIN; the real number's version wins on clashes). Only stand-ins are ever merged away. The reply
+  carries a fresh custom token for the same uid, because a refreshed token can keep the old number. A number account adds an email via `/api/auth/email/link` (one owned by another real number is refused).
 - Server code (API routes, crons, the WhatsApp bot) uses the Admin SDK (`lib/firebase.ts`), which needs
   `FIREBASE_SERVICE_ACCOUNT` (service-account JSON, raw or base64) in Vercel. Server-only collections:
   `rate_limits`, `auth_codes` and anything not matched in `firestore.rules`.
-- Login codes: `WHATSAPP_AUTH_TEMPLATE` (approved Meta "Authentication" template with a copy-code button) makes
-  them arrive any time; without it they go as plain messages, delivered only within 24 h of the user messaging Align.
+- WhatsApp codes for adding a number: `WHATSAPP_AUTH_TEMPLATE` (approved Meta "Authentication" template with a copy-code button) makes them arrive any time; without it they go as plain messages, delivered only within 24 h of the
+  user messaging Align (sending the bot "code" gets one back).
 - `npm run test:emulator` runs the rules and sign-in tests against the Firebase emulators (project `demo-align`;
   needs Java). The app can be pointed at the emulators with `EXPO_PUBLIC_FIREBASE_EMULATOR=127.0.0.1` and
   `EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-align` for local end-to-end runs; never set these for a release build.
@@ -109,7 +107,8 @@
   and a per-card "Remind me".
 - Live bank balance (`adjustBalances` in `align-native/src/lib/account-balances.ts`): the last balance an SMS/email/statement quoted, then every
   newer transaction on that account (`accountLast4`, or `cardLast4` when "Paid with" names it): spends and transfers out, income in. A new quoted
-  balance replaces it (so the two always line up); `applied` counts the newer ones. Card owed works the same way by `cardLast4`.
+  balance replaces it (so the two always line up); `applied` counts the newer ones. A card's owed = the unpaid statement + spends dated on or after the statement (`cardLast4`), recounted from the live items: the
+  server's `outstanding` already includes the spends it knew, so never add items on top of it.
   Wallet → account → "This month" and every transaction (tap to edit/delete) come from the same items.
 - An account whose alerts never quote a balance (slice's): its transactions carry `accountLast4` + `bankId`/`bankName` (from `recordTransaction`'s `bank`);
   Wallet lists it under "Accounts without a balance" and the user types the balance once (`POST /api/money/accounts {setBalance}` → `saveBalance`).
@@ -143,9 +142,7 @@
   Gemini key and old NUDGE/TEST_SUMMARY secrets, which must stay revoked). `/api/parse` is signed-in only and writes
   only to the caller's own account; cron routes accept only `CRON_SECRET` and reply with counts, never personal
   data; the WhatsApp webhook verifies Meta's `X-Hub-Signature-256` once `WHATSAPP_APP_SECRET` is set.
-- Google sign-in: a pop-up in browsers; in the Android app and the home-screen web app it goes through the server
-  (`lib/googleLogin.ts`, `/api/auth/google/start|finish`, sharing `/api/gmail/callback` via state `gl_…`): one-time
-  code + PKCE verifier → custom token `google_<sub>`, then the number is linked with a WhatsApp code as usual.
+- (Google sign-in was removed. The Google OAuth client is only for reading Gmail.)
 - Card bill reminders (`lib/cardBills.ts`) are opt-in: bills are stored server-only; Agenda tasks
   (`kind: 'card_bill'`, never auto-pushed) and WhatsApp summary lines exist only after the user says yes.
 - AI provider (`lib/ai.ts`, `generateJson`): `AI_PROVIDER` = `gemini` (default), `anthropic` (Claude Haiku 5.5, official SDK, no temperature, effort low) or `nvidia` (same Nemotron model as the WhatsApp bot);
@@ -197,3 +194,10 @@
 - Statement password guesses (`lib/statementPasswordCandidates.ts`, pure; Settings → Gmail → "Open locked statements for me", `/api/gmail/statements/hints`): only for the person's own statements, from the name, birth date and
   PAN they save (sealed in `gmail_links.statementHints`), card digits from the email or known bills, and their mobile number. The bank's likely format first, then the other real combinations (max 60, never generic words). One that
   opens a PDF is saved as that bank's password. Bump `GUESS_VERSION` when the combinations change so locked statements are tried again. Customer-ID passwords (HDFC accounts, IDBI, YES) can't be guessed: typed by hand.
+- Two Gmail accounts (`lib/gmail.ts`, Settings → Gmail → "Add another Gmail"): the first is `gmail_links/<phone>` and also holds what both share (banks, statement passwords/index/status, closed cards, reminders); the second is
+  `gmail_links/<phone>/mailboxes/second` with only `MAILBOX_FIELDS` (key and reading progress); `hasSecond` on the first. New per-mailbox state must be added to `MAILBOX_FIELDS`. `syncGmail` reads both and splits the time;
+  use `openMailboxes` for anything that searches Gmail. Items from the second carry `mailbox: 2`, so an alert that reached both counts once. Removing the first promotes the second.
+- WhatsApp bot and money (`lib/botMoney.ts`, pure): no transaction, and no card bill task, is ever put in an AI prompt (many come from Gmail). Money questions are matched by rules, or by the AI returning only dates and a word
+  (`SPENDING`), and added up in code; the answer isn't kept as `lastBotMessage`. Bot actions on an item go through `ownItem` (session and button ids aren't trusted). `tests/emulator/bot.test.cjs` checks the prompts.
+- Daily summary times: `runDueSummaries` runs from `/api/gmail/sync-all` every 15 minutes and sends within 2 hours after the time chosen, once a day (`lastDailySummaryDate` is claimed before sending); the 10 pm cron stays as a backup
+  and for card reminders. WhatsApp only delivers these within 24 h of the person messaging Align.

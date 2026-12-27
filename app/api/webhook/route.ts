@@ -2,6 +2,7 @@ import { parseAnnouncement } from '../../../lib/announcementParse';
 import { looksLikeBuy, parseBuyText } from '../../../lib/buyText';
 import { freshSession } from '../../../lib/botSession';
 import { sameTask } from '../../../lib/taskMatch';
+import { answerMoney, moneyQuestion, moneyQuestionFromAi, type MoneyQuestion } from '../../../lib/botMoney';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse, after } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
@@ -119,7 +120,7 @@ export async function POST(req: Request) {
                     else if (message.type === 'text') {
                         const textBody = message.text.body;
                         if (isLoginRequest(textBody)) {
-                            // "Login" from the app's "Get code on WhatsApp" button: reply with a sign-in code.
+                            // "Code" from someone adding their number in the app: reply with it.
                             await replyWithLoginCode(senderPhone);
                             return;
                         }
@@ -751,50 +752,41 @@ async function generateChat(
     }
 }
 
+/** The person's own planner item, or null when it isn't theirs (or is gone): ids come from saved sessions and buttons. */
+async function ownItem(id: unknown, senderPhone: string) {
+    if (typeof id !== 'string' || !id || id.includes('/')) return null;
+    const snap = await db.collection('planner_items').doc(id).get().catch(() => null);
+    const data = snap?.exists ? snap.data() : null;
+    if (!snap || !data || data.type === 'deleted') return null;
+    return getPhoneVariants(senderPhone).includes(String(data.ownerId)) ? { ref: snap.ref, data } : null;
+}
+
 /**
- * Capped Firestore context: open tasks + last 30 days of expenses/income.
- * Never loads the full planner_items collection.
+ * Open tasks, soonest first, for the AI. Never transactions (many come from Gmail, which must not reach an AI), nor the
+ * card bill tasks made from Gmail statements. Money questions are answered by lib/botMoney.ts instead.
  */
-async function fetchCappedContext(senderPhone: string, today: string) {
-    const t0 = Date.now();
+async function openTasks(senderPhone: string) {
     const variants = getPhoneVariants(senderPhone);
-    const variantsOrPhone = variants.length > 0 ? variants : [senderPhone];
-    const [taskSnap, financeSnap] = await Promise.all([
-        db.collection('planner_items')
-            .where('ownerId', 'in', variantsOrPhone)
-            .where('type', '==', 'task')
-            .get(),
-        db.collection('planner_items')
-            .where('ownerId', 'in', variantsOrPhone)
-            .where('type', 'in', ['expense', 'income'])
-            .get(),
-    ]);
-    const taskDocs = taskSnap.docs.map((d) => d.data());
-    const financeDocs = financeSnap.docs.map((d) => d.data());
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().slice(0, 10);
-    const pendingTasks = taskDocs
-        .filter((i: any) => i.type === 'task' && i.done !== true)
+    const snap = await db.collection('planner_items')
+        .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
+        .where('type', '==', 'task')
+        .get();
+    return snap.docs
+        .map((d) => d.data())
+        .filter((i: any) => i.done !== true && i.kind !== 'card_bill')
+        .sort((a: any, b: any) => String(a.dueDate || '9').localeCompare(String(b.dueDate || '9')))
         .slice(0, 20)
-        .map((i: any) => ({
-            title: i.title,
-            dueDate: i.dueDate,
-            dueTime: i.dueTime || i.reminderTime,
-            category: i.category,
-        }));
-    const monthlyFinances = financeDocs
-        .filter((i: any) => i.date && i.date >= thirtyDaysAgoStr)
-        .slice(0, 50)
-        .map((i: any) => ({
-            type: i.type,
-            title: i.title,
-            amount: i.amount,
-            date: i.date,
-            category: i.category,
-        }));
-    console.log(`⏱ contextMs=${Date.now() - t0} (tasks=${pendingTasks.length}, finances=${monthlyFinances.length})`);
-    return { pendingTasks, monthlyFinances };
+        .map((i: any) => ({ title: i.title, dueDate: i.dueDate, dueTime: i.dueTime || i.reminderTime, category: i.category }));
+}
+
+/** Adds up the person's transactions for a money question. */
+async function moneyAnswer(senderPhone: string, q: MoneyQuestion): Promise<string> {
+    const variants = getPhoneVariants(senderPhone);
+    const snap = await db.collection('planner_items')
+        .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
+        .where('type', 'in', ['expense', 'income', 'deposit'])
+        .get();
+    return answerMoney(snap.docs.map((d) => d.data()), q);
 }
 
 /**
@@ -873,16 +865,17 @@ async function persistExtractedItems(
     let hasTask = false;
 
     for (const item of rawItems) {
-        // --- 1. EXPENSE ---
-        if (item.type === 'expense' || item.intent === 'EXPENSE') {
+        // --- 1. EXPENSE OR INCOME ---
+        if (item.type === 'expense' || item.type === 'income' || item.intent === 'EXPENSE') {
+            const income = item.type === 'income';
             const rawAmount = String(item.amount || '').replace(/,/g, '');
             const amount = parseFloat(rawAmount);
             if (!isNaN(amount) && amount > 0) {
-                const finalCategory = applySmartTags(item.title, item.category);
+                const finalCategory = income ? (/salary|payroll/i.test(`${item.title} ${item.category}`) ? 'Salary' : 'Money Received') : applySmartTags(item.title, item.category);
                 const expenseItem = {
                     ownerId: senderPhone,
-                    type: 'expense',
-                    title: item.title || 'Expense',
+                    type: income ? 'income' : 'expense',
+                    title: item.title || (income ? 'Income' : 'Expense'),
                     amount: amount,
                     date: item.date || today,
                     category: finalCategory,
@@ -898,7 +891,7 @@ async function persistExtractedItems(
                         console.log(`✅ Saved expense to Firebase: ${expenseItem.title} for ₹${expenseItem.amount}`);
                     })
                 );
-                confirmationLines.push(`✅ Logged ₹${expenseItem.amount} for ${expenseItem.title} under ${finalCategory}.`);
+                confirmationLines.push(income ? `✅ Logged ₹${expenseItem.amount} received: ${expenseItem.title}.` : `✅ Logged ₹${expenseItem.amount} for ${expenseItem.title} under ${finalCategory}.`);
                 lastSavedDocId = docRef.id;
                 savedDocIds.push(docRef.id);
                 lastSavedItem = expenseItem;
@@ -996,9 +989,13 @@ async function processInteractiveMessage(interactive: any, senderPhone: string) 
     }
 
     try {
-        const docRef = db.collection('planner_items').doc(docId);
-        const docSnap = await docRef.get().catch(() => null);
-        const item = docSnap?.exists ? docSnap.data() : null;
+        const own = await ownItem(docId, senderPhone);
+        if (!own) {
+            await sendWhatsAppTextMessage(senderPhone, "That reminder isn't in your planner any more.");
+            return;
+        }
+        const docRef = own.ref;
+        const item: any = own.data;
         const itemTitle = item?.title || 'your reminder';
 
         if (action === '1h_before') {
@@ -1083,118 +1080,6 @@ async function processInteractiveMessage(interactive: any, senderPhone: string) 
     }
 }
 
-async function handleConversationalQuery(genAI: GoogleGenerativeAI | null, text: string, senderPhone: string, session?: any) {
-    const t0 = Date.now();
-    console.log(`Intent: QUERY/CONVERSATION -> Fetching context for "${text.slice(0, 50)}" from ${senderPhone}...`);
-
-    const { today, currentDayName } = getKolkataDate();
-    const currentMonth = today.substring(0, 7);
-
-    // Cap the Firestore query: open tasks + last 30 days of expenses/income (not the entire collection)
-    const variants = getPhoneVariants(senderPhone);
-    const variantsOrPhone = variants.length > 0 ? variants : [senderPhone];
-
-    const [taskSnap, financeSnap] = await Promise.all([
-        db.collection('planner_items')
-            .where('ownerId', 'in', variantsOrPhone)
-            .where('type', '==', 'task')
-            .get(),
-        db.collection('planner_items')
-            .where('ownerId', 'in', variantsOrPhone)
-            .where('type', 'in', ['expense', 'income'])
-            .get(),
-    ]);
-
-    const taskDocs = taskSnap.docs.map(d => d.data());
-    const financeDocs = financeSnap.docs.map(d => d.data());
-
-    // 30-day cutoff
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().slice(0, 10);
-
-    // Pending tasks (open only)
-    const pendingTasks = taskDocs
-        .filter((i: any) => i.type === 'task' && i.done !== true)
-        .slice(0, 20)
-        .map((i: any) => ({
-            title: i.title,
-            dueDate: i.dueDate,
-            dueTime: i.dueTime || i.reminderTime,
-            category: i.category
-        }));
-
-    // Last 30 days of expenses/income
-    const monthlyFinances = financeDocs
-        .filter((i: any) => i.date && i.date >= thirtyDaysAgoStr)
-        .slice(0, 50)
-        .map((i: any) => ({
-            type: i.type,
-            title: i.title,
-            amount: i.amount,
-            date: i.date,
-            category: i.category
-        }));
-
-    const contextMs = Date.now() - t0;
-    console.log(`⏱ contextMs=${contextMs} (tasks=${pendingTasks.length}, finances=${monthlyFinances.length})`);
-
-    const answerPrompt = `You are "Align", a friendly, concise, and intelligent personal assistant on WhatsApp.
-Today is: ${today} (${currentDayName}).
-User's upcoming tasks & reminders: ${JSON.stringify(pendingTasks)}
-User's recent financial transactions (last 30 days): ${JSON.stringify(monthlyFinances)}
-${session?.lastBotMessage ? `Your previous reply to the user was: "${session.lastBotMessage}"` : ''}
-
-User message: "${text}"
-
-Instructions:
-- If the user is affirming (like "yes", "sure") or replying to your previous message: respond contextually to what you previously said.
-- If the user asks about their tasks, schedule, agenda, or reminders: answer directly, punchily, and accurately using their task list.
-- If the user asks about their expenses, budget, or spending: answer directly, punchily, and accurately using their transaction data.
-- If the user sent a casual greeting: greet them warmly and let them know they can log expenses (e.g., "Spent 200 on lunch"), forward assignments/announcements to add reminders, or ask about their schedule.
-Keep the response punchy, helpful, and under 3 sentences. Do not mention JSON or technical details.`;
-
-    let finalAnswer = "";
-    if (genAI) {
-        const replyT0 = Date.now();
-        try {
-            const answerResult = await generateWithGemini(genAI, answerPrompt, { temperature: 0.2, maxOutputTokens: 1024 });
-            finalAnswer = answerResult.response.text().trim();
-            console.log(`⏱ replyMs=${Date.now() - replyT0}`);
-        } catch (err) {
-            console.warn("⚠️ Gemini query answer failed, generating direct summary:", err);
-        }
-    }
-
-    if (!finalAnswer) {
-        if (/task|schedule|agenda|todo|to-do|reminder/i.test(text)) {
-            if (pendingTasks.length === 0) {
-                finalAnswer = "🎉 You have no pending tasks on your agenda right now! Everything is caught up.";
-            } else {
-                const list = pendingTasks.slice(0, 5).map((t: any, idx: number) => `${idx + 1}. ${t.title}${t.dueTime ? ` (${t.dueTime})` : ''}`).join('\n');
-                finalAnswer = `📋 *Your Upcoming Tasks:*\n${list}\n\nType any message to add more!`;
-            }
-        } else if (/spent|expense|spending|cost|money|budget|financ/i.test(text)) {
-            const total = monthlyFinances.filter((f: any) => f.type === 'expense').reduce((s: number, f: any) => s + (parseFloat(f.amount) || 0), 0);
-            finalAnswer = `💰 *Monthly Spending:* You've spent *₹${total}* this month across ${monthlyFinances.length} transactions.`;
-        } else {
-            finalAnswer = "👋 Hi! I'm Align. You can log expenses (e.g. *\"Spent 200 on lunch\"*), set reminders (e.g. *\"Remind me at 5pm to study\"*), or check your tasks!";
-        }
-    }
-
-    if (finalAnswer) {
-        const sendT0 = Date.now();
-        await Promise.all([
-            sendWhatsAppTextMessage(senderPhone, finalAnswer),
-            updateSession(senderPhone, {
-                lastUserMessage: text,
-                lastBotMessage: finalAnswer
-            })
-        ]);
-        console.log(`⏱ sendMs=${Date.now() - sendT0} totalMs=${Date.now() - t0}`);
-    }
-}
-
 function parseHeuristically(text: string, today: string, now: Date) {
     const pad = (n: number) => String(n).padStart(2, '0');
     const lower = text.trim().toLowerCase();
@@ -1224,17 +1109,25 @@ function parseHeuristically(text: string, today: string, now: Date) {
         }
     }
 
+    // 2c. "delete the dentist reminder"
+    const del = text.trim().match(/^(?:please\s+)?(?:delete|remove|cancel)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:reminder|task))?$/i);
+    if (del) return { intent: "DELETE", items: [], delete: { title: del[1], dueDate: null } };
+
     // 3. Expense detection
     const isExpense = /debited|spent|spend|paid|bought|buy|sent|deducted|cost|bill|food|groceries|coffee|lunch|dinner|uber|auto|swiggy|zomato/i.test(lower);
     const isIncome = /salary|credited|received|bonus|earned|deposit/i.test(lower);
-    const amountMatch = text.match(/(?:₹|rs\.?|inr|\$)\s*([\d,]+\.?\d*)/i) || text.match(/([\d,]+\.?\d*)\s*(?:INR|Rs|bucks|dollars)/i) || text.match(/\b(\d+)\s*(?:on|for)\b/i);
+    const amountMatch = text.match(/(?:₹|rs\.?|inr|\$)\s*([\d,]+\.?\d*)/i) || text.match(/([\d,]+\.?\d*)\s*(?:INR|Rs|bucks|dollars)/i) || text.match(/\b(\d+)\s*(?:on|for)\b/i)
+        // "received 500 from dad", "coffee 80": a bare number, unless it's a time or a reminder
+        || ((isExpense || isIncome) && !/\bremind|\d\s*(?:am|pm)\b|\d:\d/i.test(lower) ? text.match(/\b(\d[\d,]*(?:\.\d{1,2})?)\b/) : null);
 
     if ((isExpense || isIncome || amountMatch) && amountMatch) {
         const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
         const cleanTitle = text
             .replace(/(?:₹|rs\.?|inr|\$)\s*[\d,]+\.?\d*/gi, '')
             .replace(/[\d,]+\.?\d*\s*(?:INR|Rs|bucks|dollars)/gi, '')
-            .replace(/debited|spent|paid|bought|buy|for|at/gi, '')
+            .replace(amountMatch[1], '')
+            .replace(/\b(?:debited|spent|paid|bought|buy|received|credited|got|from|for|at|on)\b/gi, ' ')
+            .replace(/\s+/g, ' ')
             .trim() || (isExpense ? 'Expense' : 'Income');
 
         let category = "#General";
@@ -1247,7 +1140,7 @@ function parseHeuristically(text: string, today: string, now: Date) {
         return {
             intent: "INTAKE",
             items: [{
-                type: isIncome ? 'income' : 'expense',
+                type: isIncome && !/\b(?:spent|paid|bought|debited)\b/i.test(lower) ? 'income' : 'expense',
                 title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
                 amount,
                 category
@@ -1310,8 +1203,7 @@ console.log('Session fetched:', !!sessionSnap);
         let session = freshSession(sessionSnap?.exists ? sessionSnap.data() : null, Date.now());
         // The item it last logged may have been deleted in the app since: then there's nothing to follow up on
         if (session?.lastDocId) {
-            const last = await db.collection('planner_items').doc(String(session.lastDocId)).get().catch(() => null);
-            if (!last || !last.exists || last.data()?.type === 'deleted') session = { ...session, lastDocId: null, lastItem: undefined, lastBotMessage: undefined };
+            if (!(await ownItem(session.lastDocId, senderPhone))) session = { ...session, lastDocId: null, lastItem: undefined, lastBotMessage: undefined };
         }
 
         const trimmedText = text.trim().toLowerCase();
@@ -1350,8 +1242,14 @@ console.log('Session fetched:', !!sessionSnap);
                 await sendReply("Nothing recent to undo.");
                 return;
             }
-            await Promise.all(ids.map(id => db.collection('planner_items').doc(String(id)).delete().catch(() => {})));
-            const undoMsg = `🗑️ Undid ${ids.length === 1 ? 'that last entry' : `${ids.length} items from your last message`}.`;
+            // Only their own items: the ids come from the saved session
+            const mine = (await Promise.all(ids.map(id => ownItem(id, senderPhone)))).filter(x => x !== null);
+            if (!mine.length) {
+                await sendReply("Nothing recent to undo.");
+                return;
+            }
+            await Promise.all(mine.map(x => x.ref.delete().catch(() => {})));
+            const undoMsg = `🗑️ Undid ${mine.length === 1 ? 'that last entry' : `${mine.length} items from your last message`}.`;
             await Promise.all([
                 sendReply(undoMsg),
                 updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: undoMsg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
@@ -1625,10 +1523,18 @@ console.log('Session fetched:', !!sessionSnap);
             }
         }
 
+        // 2j. Questions about money: added up here, without AI
+        const asked = moneyQuestion(text, today);
+        if (asked) {
+            await sendReply(await moneyAnswer(senderPhone, asked));
+            // Not kept as the last reply: it would go to the AI with the next message
+            await updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: '(answered a question about spending)' });
+            return;
+        }
+
         // 3. Single LLM call: decide intent + extract items + answer, all in one turn.
-        // Capped Firestore context (open tasks + last 30 days of expenses) is included so
-        // QUERY / CONVERSATION can be answered without a second LLM call.
-        const { pendingTasks, monthlyFinances } = await fetchCappedContext(senderPhone, today);
+        // Open tasks are included so QUERY / CONVERSATION can be answered without a second LLM call.
+        const pendingTasks = await openTasks(senderPhone);
 
         const prompt = `You are "Align", a friendly, concise, and intelligent personal assistant on WhatsApp.
 Today's date is: ${today} (${currentDayName}). Current time is: ${currentTime} (IST).
@@ -1638,7 +1544,6 @@ Align previously said: "${session.lastBotMessage}"` : ''}
 ${session?.lastItem ? `Last logged item: ${JSON.stringify({ id: session.lastDocId, title: session.lastItem.title, date: session.lastItem.dueDate || session.lastItem.date, time: session.lastItem.dueTime })}` : ''}
 
 User's upcoming tasks & reminders: ${JSON.stringify(pendingTasks)}
-User's recent financial transactions (last 30 days): ${JSON.stringify(monthlyFinances)}
 
 Current User message:
 "${text}"
@@ -1657,13 +1562,15 @@ Read the entire message carefully. People send many diverse types of messages:
 DECISION STEP (Decide first what this message is):
 1. "INTAKE": The message contains one or more actionable items to save:
    - EXPENSE: Money spent, paid, bought, or debited (past or current transaction).
+   - INCOME: Money received, earned, credited or refunded to the user.
    - REMINDER / TASK: A future task, deadline, appointment, meeting, flight, or to-do.
    - Note: If a message contains BOTH (e.g. "spent 200 on lunch and remind me to submit PPT on Monday 8am"), extract both into the items array!
    - Never answer that something is "already set" or "already logged": the user may have deleted it. A message with an actionable item is always INTAKE.
    - CRITICAL: When the user forwards an announcement or assignment with a deadline, DO NOT ask if they want to add it. Immediately extract it as a task so it is added directly to their planner!
 2. "UPDATE_LAST": The user wants to adjust, reschedule, or correct the previous item (e.g., "actually make it 9am", "make it 500", "change date to tomorrow").
-3. "QUERY": The user is asking a question about their schedule, pending tasks, deadlines, reminders, expenses, budget, or financial summary. Answer DIRECTLY using the task and transaction context above, in the "reply" field.
-4. "DELETE": The user wants to delete/remove/clear tasks or reminders (by date like today/tomorrow, or by title).
+3. "QUERY": The user is asking a question about their schedule, pending tasks, deadlines or reminders. Answer DIRECTLY using the task context above, in the "reply" field.
+3b. "SPENDING": The user is asking how much they spent, earned or received. You cannot see their transactions: do NOT answer or guess; fill "spending" with the dates and what it is about.
+4. "DELETE": The user wants to delete/remove/clear tasks or reminders (by date like today/tomorrow, or by title). Fill "delete" and leave "items" empty.
 5. "CONVERSATION": Casual greeting, thank you, or general chat with no task, expense, delete, or question. NEVER claim you added, updated, or deleted anything in CONVERSATION. Greet warmly in the "reply" field.
 
 EXTRACTION RULES FOR "INTAKE":
@@ -1675,6 +1582,8 @@ Extract every detected expense or reminder into the "items" array:
     "amount": number (positive numeric amount),
     "category": "#Dining" | "#Travel" | "#Academics" | "#Shopping" | "#Bills" | "#General"
   }
+- For income:
+  { "type": "income", "title": "Who or what it is from (e.g., 'Dad', 'Salary')", "amount": number }
 - For a reminder/task:
   {
     "type": "task",
@@ -1694,9 +1603,11 @@ EXTRACTION RULES FOR "UPDATE_LAST":
 Respond ONLY with a valid raw JSON object. Do not include markdown formatting or backticks.
 Format:
 {
-  "intent": "INTAKE" | "UPDATE_LAST" | "QUERY" | "DELETE" | "CONVERSATION",
+  "intent": "INTAKE" | "UPDATE_LAST" | "QUERY" | "SPENDING" | "DELETE" | "CONVERSATION",
   "items": [ ... ], // Array of extracted expenses and/or tasks (empty if not INTAKE)
   "update": { "dueDate": "...", "dueTime": "...", "title": "...", "reply": "..." }, // only for UPDATE_LAST
+  "delete": { "title": "words from the task's title" | null, "dueDate": "YYYY-MM-DD" | null }, // only for DELETE
+  "spending": { "kind": "expense" | "income", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "search": "shop or category" | null }, // only for SPENDING
   "reply": "string" // your direct answer for QUERY / CONVERSATION, or confirmation for UPDATE_LAST
 }`;
         const aiT0 = Date.now();
@@ -1713,13 +1624,22 @@ Format:
             }
             if (!parsed) {
                 console.warn("⚠️ AI parse failed, using fallback heuristics. Raw output:", llm.text.slice(0, 200));
-                parsed = parseHeuristically(text, today, now);
             }
+        }
+        // No AI answered (or it made no sense): plain rules still save an expense or a reminder
+        if (!parsed) parsed = parseHeuristically(text, today, now);
+
+        if (parsed?.intent === 'SPENDING') {
+            await sendReply(await moneyAnswer(senderPhone, moneyQuestionFromAi(parsed.spending, text, today)));
+            await updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: '(answered a question about spending)' });
+            return;
         }
 
         // A. Handle INTAKE (Reminders, Tasks, Expenses - Single or Multiple)
         const itemsToProcess: any[] = [];
-        if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
+        // A request to delete something is never saved as a new task
+        if (parsed?.intent === 'DELETE') { /* handled below */ }
+        else if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
             itemsToProcess.push(...parsed.items);
         } else if (parsed?.intent === 'REMINDER' || parsed?.type === 'task') {
             itemsToProcess.push({ ...parsed, type: 'task' });
@@ -1762,11 +1682,13 @@ Format:
             const snap = await db.collection('planner_items')
                 .where('ownerId', 'in', variants.length > 0 ? variants : [senderPhone])
                 .get();
-            const targetDate = parsed.dueDate ? (parseNaturalDate(String(parsed.dueDate), today) || String(parsed.dueDate)) : null;
-            const titleQuery = parsed.title ? String(parsed.title).trim().toLowerCase() : null;
+            const what = parsed.delete || parsed.items?.[0] || parsed;
+            const targetDate = what.dueDate ? (parseNaturalDate(String(what.dueDate), today) || String(what.dueDate)) : null;
+            const titleQuery = what.title ? String(what.title).trim().toLowerCase() : null;
             const toDelete = snap.docs.filter(d => {
                 const x = d.data();
                 if (x?.type !== 'task') return false;
+                if (x.done && !targetDate) return false;
                 if (targetDate && x.dueDate !== targetDate) return false;
                 if (titleQuery && !String(x.title || '').toLowerCase().includes(titleQuery)) return false;
                 return Boolean(targetDate || titleQuery);
@@ -1776,8 +1698,13 @@ Format:
                 console.log(`⏱ aiMs=${aiMs} provider=${provider} totalMs=${Date.now() - t0}`);
                 return;
             }
+            if (toDelete.length > 1 && !targetDate) {
+                // A word several tasks share: ask rather than remove them all
+                await sendReply(`That matches ${toDelete.length} reminders:\n${toDelete.slice(0, 6).map(d => `  • ${d.data().title}`).join('\n')}\n\nWhich one? Send more of its name.`);
+                return;
+            }
             await Promise.all(toDelete.map(d => d.ref.delete()));
-            const msg = `🗑️ Removed ${toDelete.length} reminder${toDelete.length === 1 ? '' : 's'}${targetDate ? ` for *${formatFriendlyDate(targetDate)}*` : ''}.`;
+            const msg = `🗑️ Removed ${toDelete.length === 1 ? `*${toDelete[0].data().title}*` : `${toDelete.length} reminders`}${targetDate ? ` for *${formatFriendlyDate(targetDate)}*` : ''}.`;
             await Promise.all([
                 sendReply(msg),
                 updateSession(senderPhone, { lastUserMessage: text, lastBotMessage: msg, lastDocId: null, lastDocIds: [], lastItem: null, pendingProposal: null })
@@ -1825,9 +1752,6 @@ Format:
                     const list = pendingTasks.slice(0, 5).map((t: any, idx: number) => `${idx + 1}. ${t.title}${t.dueTime ? ` (${t.dueTime})` : ''}`).join('\n');
                     finalAnswer = `📋 *Your Upcoming Tasks:*\n${list}\n\nType any message to add more!`;
                 }
-            } else if (/spent|expense|spending|cost|money|budget|financ/i.test(text)) {
-                const total = monthlyFinances.filter((f: any) => f.type === 'expense').reduce((s: number, f: any) => s + (parseFloat(f.amount) || 0), 0);
-                finalAnswer = `💰 *Monthly Spending:* You've spent *₹${total}* this month across ${monthlyFinances.length} transactions.`;
             } else {
                 finalAnswer = "👋 Hi! I'm Align. You can log expenses (e.g. *\"Spent 200 on lunch\"*), set reminders (e.g. *\"Remind me at 5pm to study\"*), or check your tasks!";
             }

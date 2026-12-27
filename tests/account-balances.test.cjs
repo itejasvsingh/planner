@@ -12,7 +12,7 @@ const { adjustBalances, recentForAccount, transactionsForAccount } = mod.exports
 
 const at = new Date('2026-10-10T09:00:00').getTime();
 const acct = { id: 'a', bankId: 'hdfc', bankName: 'HDFC', last4: '1234', balance: 10000, at };
-const card = { last4: '9999', issuerName: 'Axis', outstanding: 2000, paidSince: at };
+const card = { last4: '9999', issuerName: 'Axis', statementDate: '2026-10-05', dueDate: '2026-10-25', outstanding: 2000, spentSince: 0, paidSince: 0 };
 
 test('balances: only what was recorded after the quoted balance is applied; card owed follows', () => {
   const items = [
@@ -24,9 +24,9 @@ test('balances: only what was recorded after the quoted balance is applied; card
   ];
   const r = adjustBalances([acct], [card], items);
   assert.equal(r.accounts[0].balance, 10000 - 500 + 3000);
-  assert.equal(r.cards[0].outstanding, 2000 + 700 - 1000);
+  assert.equal(r.cards[0].outstanding, 2000 + 700, 'bill payments reach the card through the server, not as a transfer');
   assert.equal(r.totalBalance, 12500);
-  assert.equal(r.netWorth, 12500 - 1700);
+  assert.equal(r.netWorth, 12500 - 2700);
   assert.equal(acct.balance, 10000, 'inputs are not changed');
 });
 
@@ -79,4 +79,19 @@ test('bank alerts (stored under the account number) move the live balance and sh
   assert.equal(r.accounts[0].applied, 3, 'how many newer transactions were applied on top of the quoted balance');
   assert.equal(r.cards[0].outstanding, 2000 + 700, 'a card spend raises what the card owes, not the bank balance');
   assert.deepEqual(transactionsForAccount(acct, items).map(i => i.id), ['a3', 'a2', 'a1', 'a4'], 'every transaction of the account, newest first');
+});
+
+test('card owed: spends already on the statement, or already counted by the server, are not added again', () => {
+  const owed = { ...card, totalDue: 8450, outstanding: 8950, spentSince: 500 }; // 8,450 billed + 500 since
+  const items = [
+    { type: 'expense', cardLast4: '9999', date: '2026-10-01', amount: 8450 }, // on the statement
+    { type: 'expense', cardLast4: '9999', date: '2026-04-01', amount: 30000 }, // months ago, long paid
+    { type: 'expense', cardLast4: '9999', date: '2026-10-08', amount: 500 }, // the server knows this one
+  ];
+  assert.equal(adjustBalances([], [owed], items).cards[0].outstanding, 8950);
+  const more = [...items, { type: 'expense', cardLast4: '9999', date: '2026-10-11', amount: 250 }, { type: 'income', cardLast4: '9999', date: '2026-10-12', amount: 100 }];
+  assert.equal(adjustBalances([], [owed], more).cards[0].outstanding, 9100, 'a new spend adds, a refund takes off');
+  const paid = { ...card, status: 'paid', totalDue: 8450, outstanding: 0, paidSince: 8450 };
+  assert.equal(adjustBalances([], [paid], items.slice(0, 2)).cards[0].outstanding, 0, 'a paid card owes nothing');
+  assert.equal(adjustBalances([], [owed], []).cards[0].outstanding, 8950, 'before the items load, the server’s figure stands');
 });

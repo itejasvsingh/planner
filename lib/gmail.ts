@@ -46,6 +46,37 @@ const RUN_LOCK_MS = 90 * 1000;
 const DAY_MS = 86400000;
 
 const links = () => db.collection('gmail_links');
+
+/**
+ * Up to two mailboxes a person. The first is gmail_links/<phone>, which also holds everything they share (banks chosen,
+ * statement passwords and lists, closed cards, reminders); the second is gmail_links/<phone>/mailboxes/second with only
+ * its own key and reading progress (MAILBOX_FIELDS). `hasSecond` on the first says there is one.
+ */
+export type Mailbox = 1 | 2;
+const boxRef = (phone: string, box: Mailbox) => (box === 2 ? links().doc(phone).collection('mailboxes').doc('second') : links().doc(phone));
+const MAILBOX_FIELDS = ['email', 'token', 'status', 'connectedAt', 'lastSyncAt', 'syncedThrough', 'added', 'lastError', 'parserVersion', 'backfillFrom', 'backfillUntil', 'syncingSince',
+  'billMsgIds', 'investMsgIds', 'statementMsgIds', 'statementBillIds6', 'statementTried', 'statementGuessVersion'];
+const isMailboxField = (key: string) => MAILBOX_FIELDS.includes(key.split('.')[0]);
+const only = (data: Record<string, any>, keep: (key: string) => boolean) => Object.fromEntries(Object.entries(data).filter(([k]) => keep(k)));
+
+/** Access keys for the mailboxes that can be read now; one whose access was withdrawn is marked for reconnecting. */
+async function openMailboxes(phone: string, link: Record<string, any>): Promise<{ box: Mailbox; token: string }[]> {
+  const second = link.hasSecond ? (await boxRef(phone, 2).get()).data() : null;
+  const out: { box: Mailbox; token: string }[] = [];
+  for (const [box, data] of [[1, link], [2, second]] as [Mailbox, Record<string, any> | null][]) {
+    if (!data || data.status !== 'connected') continue;
+    const token = await accessToken(open(data.token));
+    if (token === 'revoked') await boxRef(phone, box).update({ status: 'reconnect', lastError: 'Gmail access was removed. Connect Gmail again.' });
+    else out.push({ box, token });
+  }
+  return out;
+}
+
+/** Statements that stayed locked are tried again at the next check (new details or a new password). */
+export async function retryLockedStatements(phone: string) {
+  await links().doc(phone).update({ statementTried: FieldValue.delete() });
+  await boxRef(phone, 2).update({ statementTried: FieldValue.delete() }).catch(() => { /* no second mailbox */ });
+}
 const states = () => db.collection('gmail_oauth_states');
 
 export type ReturnTo = 'web' | 'app';
@@ -65,25 +96,25 @@ export function oauthClient() {
   return { id, secret };
 }
 
-/** Google's consent page for this user; `state` ties the answer back to their number. */
-export async function startConnect(phone: string, returnTo: ReturnTo): Promise<string> {
+/** Google's consent page for this user; `state` ties the answer back to their number. `second`: adding another Gmail. */
+export async function startConnect(phone: string, returnTo: ReturnTo, second = false): Promise<string> {
   const { id } = oauthClient();
   const state = randomBytes(24).toString('base64url');
-  await states().doc(state).set({ phone, returnTo, expiresAt: Date.now() + STATE_TTL_MS });
+  await states().doc(state).set({ phone, returnTo, second, expiresAt: Date.now() + STATE_TTL_MS });
   const params = new URLSearchParams({
     client_id: id,
     redirect_uri: REDIRECT_URI,
     response_type: 'code',
     scope: `openid email ${GMAIL_SCOPE}`,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: second ? 'select_account consent' : 'consent',
     include_granted_scopes: 'true',
     state,
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 }
 
-export type ConnectResult = { returnTo: ReturnTo; result: 'connected' | 'missing_scope' | 'expired' | 'failed'; phone?: string };
+export type ConnectResult = { returnTo: ReturnTo; result: 'connected' | 'missing_scope' | 'expired' | 'failed' | 'same_email'; phone?: string };
 
 /** Google's redirect back: swap the code for tokens and keep the refresh token, encrypted. */
 export async function finishConnect(code: string, state: string): Promise<ConnectResult> {
@@ -117,21 +148,29 @@ export async function finishConnect(code: string, state: string): Promise<Connec
     email = JSON.parse(Buffer.from(String(tok.id_token).split('.')[1], 'base64url').toString('utf8')).email || '';
   } catch { /* the email is only shown in Settings */ }
 
-  const previous = await links().doc(phone).get();
-  if (previous.exists && previous.data()?.token) {
-    await revoke(open(previous.data()!.token)).catch(() => {});
+  const first = (await links().doc(phone).get()).data();
+  const other = first?.hasSecond ? (await boxRef(phone, 2).get()).data() : undefined;
+  // The same Gmail again only renews its key; "add another" with the one already here adds nothing
+  const box: Mailbox = first && email && first.email === email ? 1 : other && email && other.email === email ? 2 : first && data.second ? 2 : 1;
+  const before = box === 2 ? other : first;
+  const renewing = !!before && !!email && before.email === email;
+  const mailbox = { email, token: seal(tok.refresh_token), status: 'connected', connectedAt: FieldValue.serverTimestamp(), lastError: null, syncingSince: null };
+  // A key replaced by one for another Gmail is handed back. (Revoking an old key of the same Gmail would end the new one too.)
+  if (before?.token && !renewing) {
+    try { await revoke(open(before.token)); } catch { /* a key that can't be opened can't be used either */ }
   }
-  await links().doc(phone).set({
-    email,
-    token: seal(tok.refresh_token),
-    status: 'connected',
-    connectedAt: FieldValue.serverTimestamp(),
-    lastSyncAt: null,
-    syncedThrough: null,
-    added: 0,
-    lastError: null,
-  });
-  return { returnTo, result: 'connected', phone };
+  if (renewing) {
+    await boxRef(phone, box).update(mailbox);
+  } else {
+    // A different Gmail starts reading from the beginning; what the two share (banks, passwords, cards) stays
+    const fresh = Object.fromEntries(MAILBOX_FIELDS.map((k) => [k, FieldValue.delete()]));
+    await boxRef(phone, box).set({ ...fresh, ...mailbox, lastSyncAt: null, syncedThrough: null, added: 0,
+      // Statements listed from the Gmail it replaces aren't in this one
+      ...(box === 1 && first ? { statementIndex: ((first.statementIndex || []) as FoundStatement[]).filter((x) => x.box === 2) } : {}),
+    }, { merge: true });
+    if (box === 2) await links().doc(phone).update({ hasSecond: true });
+  }
+  return { returnTo, result: renewing && data.second ? 'same_email' : 'connected', phone };
 }
 
 async function revoke(refreshToken: string) {
@@ -141,28 +180,46 @@ async function revoke(refreshToken: string) {
   }).catch(() => {});
 }
 
-export async function disconnect(phone: string) {
-  const snap = await links().doc(phone).get();
-  if (snap.exists && snap.data()?.token) {
-    try {
-      await revoke(open(snap.data()!.token));
-    } catch { /* still delete our copy */ }
+/** Revokes and forgets one mailbox, or everything. Disconnecting the first of two leaves the second in its place. */
+export async function disconnect(phone: string, which: 'first' | 'second' | 'all' = 'all') {
+  const main = links().doc(phone);
+  const link = (await main.get()).data();
+  if (!link) return;
+  const second = link.hasSecond ? (await boxRef(phone, 2).get()).data() : undefined;
+  const handBack = async (x?: Record<string, any>) => {
+    try { if (x?.token) await revoke(open(x.token)); } catch { /* still delete our copy */ }
+  };
+  if (which !== 'second') await handBack(link);
+  if (which !== 'first') await handBack(second);
+
+  if (!second || which === 'all') {
+    if (which === 'second') return;
+    if (second) await boxRef(phone, 2).delete();
+    await main.delete();
+    return;
   }
-  await links().doc(phone).delete();
+  // Statements found in the mailbox that's leaving go from the list; the rest belong to the one that stays
+  const leaving = which === 'first' ? 1 : 2;
+  const statementIndex = ((link.statementIndex || []) as FoundStatement[]).filter((x) => (x.box || 1) !== leaving).map(({ box: _box, ...x }) => x);
+  const patch: Record<string, unknown> = { hasSecond: FieldValue.delete(), statementIndex };
+  if (which === 'first') for (const k of MAILBOX_FIELDS) patch[k] = second[k] === undefined ? FieldValue.delete() : second[k];
+  await main.update(patch);
+  await boxRef(phone, 2).delete();
 }
 
+const statusOf = (d: Record<string, any>) => ({
+  email: String(d.email || ''),
+  status: d.status === 'reconnect' ? ('reconnect' as const) : ('connected' as const),
+  lastSyncAt: typeof d.lastSyncAt === 'number' ? d.lastSyncAt : null,
+  added: Number(d.added || 0),
+  lastError: d.lastError ? String(d.lastError) : null,
+});
+
 export async function linkStatus(phone: string) {
-  const snap = await links().doc(phone).get();
-  if (!snap.exists) return { connected: false as const };
-  const d = snap.data()!;
-  return {
-    connected: true as const,
-    email: String(d.email || ''),
-    status: d.status === 'reconnect' ? ('reconnect' as const) : ('connected' as const),
-    lastSyncAt: typeof d.lastSyncAt === 'number' ? d.lastSyncAt : null,
-    added: Number(d.added || 0),
-    lastError: d.lastError ? String(d.lastError) : null,
-  };
+  const d = (await links().doc(phone).get()).data();
+  if (!d) return { connected: false as const };
+  const second = d.hasSecond ? (await boxRef(phone, 2).get()).data() : undefined;
+  return { connected: true as const, ...statusOf(d), ...(second ? { second: statusOf(second) } : {}) };
 }
 
 async function accessToken(refreshToken: string): Promise<string | 'revoked'> {
@@ -242,28 +299,32 @@ export function explain(message: string) {
 export async function refreshBalances(phone: string, deadline: number): Promise<{ status: 'ok' | 'not_connected' | 'reconnect'; checked: number; found: number }> {
   const link = (await links().doc(phone).get()).data();
   if (!link) return { status: 'not_connected', checked: 0, found: 0 };
-  if (link.status !== 'connected') return { status: 'reconnect', checked: 0, found: 0 };
-  const token = await accessToken(open(link.token));
-  if (token === 'revoked') return { status: 'reconnect', checked: 0, found: 0 };
+  const boxes = await openMailboxes(phone, link);
+  if (!boxes.length) return { status: 'reconnect', checked: 0, found: 0 };
   const senders = sendersFor(null, link.extraSenders);
   const after = (Date.now() - 60 * DAY_MS) / 1000;
   const q = `from:(${senders.join(' OR ')}) {"available balance" "avl bal" "avl. bal" "available bal" "account balance" "closing balance"} after:${Math.floor(after)} -in:spam -in:trash`;
-  const ids = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(q)}&maxResults=100&fields=messages(id)`)).messages || []).map((m) => m.id);
-  const seen = new Set<string>();
   let found = 0;
-  const result = await pool(ids, READ_WIDTH, deadline, async (id) => {
-    const msg = await gmail<GmailMessage>(token, `/messages/${id}?format=full`);
-    const { text, from } = messageText(msg);
-    const bank = bankForSender(from);
-    const bal = availableBalance(text);
-    if (!bank || !bal) return;
-    const key = `${bank.id}_${bal.last4 || ''}`;
-    if (seen.has(key)) return; // newest first: the first one per account is the latest
-    seen.add(key);
-    await saveBalance(phone, { bankId: bank.id, bankName: bank.name, last4: bal.last4, balance: bal.balance, at: Number(msg.internalDate || Date.now()) });
-    found++;
-  });
-  return { status: 'ok', checked: result.done, found };
+  let checked = 0;
+  for (const [i, { token }] of boxes.entries()) {
+    const seen = new Set<string>(); // per mailbox; saveBalance keeps the newer of two
+    const until = Date.now() + (deadline - Date.now()) / (boxes.length - i);
+    const ids = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(q)}&maxResults=100&fields=messages(id)`)).messages || []).map((m) => m.id);
+    const result = await pool(ids, READ_WIDTH, until, async (id) => {
+      const msg = await gmail<GmailMessage>(token, `/messages/${id}?format=full`);
+      const { text, from } = messageText(msg);
+      const bank = bankForSender(from);
+      const bal = availableBalance(text);
+      if (!bank || !bal) return;
+      const key = `${bank.id}_${bal.last4 || ''}`;
+      if (seen.has(key)) return; // newest first: the first one per account is the latest
+      seen.add(key);
+      await saveBalance(phone, { bankId: bank.id, bankName: bank.name, last4: bal.last4, balance: bal.balance, at: Number(msg.internalDate || Date.now()) });
+      found++;
+    });
+    checked += result.done;
+  }
+  return { status: 'ok', checked, found };
 }
 
 /** Bump when alert parsing improves: the next check re-reads the last 90 days once (recording is idempotent). */
@@ -279,8 +340,27 @@ const PARSER_VERSION = 3;
  */
 /** `opts.statements`: how many statement PDFs to open this time (2 by default; more when you ask to find them). */
 export async function syncGmail(phone: string, deadline: number, opts: { statements?: number } = {}): Promise<SyncResult> {
+  const link = (await links().doc(phone).get()).data();
+  if (!link?.hasSecond) return syncMailbox(phone, 1, deadline, opts);
+  // Two mailboxes share the time; the one checked longer ago goes first, so neither is starved
+  const second = (await boxRef(phone, 2).get()).data();
+  const order: Mailbox[] = Number(second?.lastSyncAt || 0) < Number(link.lastSyncAt || 0) ? [2, 1] : [1, 2];
+  const results: SyncResult[] = [];
+  for (const [i, box] of order.entries()) results.push(await syncMailbox(phone, box, i === 0 ? Date.now() + (deadline - Date.now()) * 0.55 : deadline, opts));
+  // One mailbox that needs attention doesn't hide that the other was read; its own status says so in Settings
+  const best = results.find((x) => x.status === 'ok') || results[0];
+  const messages = [...new Set(results.map((x) => x.message).filter(Boolean))];
+  return {
+    status: best.status, added: results.reduce((n, x) => n + x.added, 0), checked: results.reduce((n, x) => n + x.checked, 0),
+    bills: results.reduce((n, x) => n + (x.bills || 0), 0), ...(messages.length ? { message: messages.join(' ') } : {}),
+  };
+}
+
+async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: { statements?: number }): Promise<SyncResult> {
   const runStart = Date.now();
-  const ref = links().doc(phone);
+  const ref = boxRef(phone, box);
+  const main = links().doc(phone);
+  const shared = box === 2 ? only((await main.get()).data() || {}, (k) => !isMailboxField(k)) : {};
   const claim = await db.runTransaction(async (t) => {
     const snap = await t.get(ref);
     const link = snap.data();
@@ -298,7 +378,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
       patch.backfillFrom = runStart - BACKFILL_DAYS * DAY_MS;
     }
     t.update(ref, patch);
-    return { state: 'go' as const, link: { ...link, ...patch } };
+    return { state: 'go' as const, link: { ...shared, ...link, ...patch } };
   });
   if (claim.state === 'not_connected' || claim.state === 'reconnect') return { status: claim.state, added: 0, checked: 0 };
   if (claim.state === 'busy') return { status: 'ok', added: 0, checked: 0, message: 'Already checking Gmail. New transactions will appear in a minute.' };
@@ -372,7 +452,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
           return;
         }
         const arrived = istParts(at);
-        const outcome = await recordTransaction(phone, tx, { source: 'gmail', dedupText: `gmail:${id}`, date: tx.date || arrived.date, time: arrived.time, card: creditCardOf(text), account: accountLast4(text), bank: bankForSender(from) ? { id: bankForSender(from)!.id, name: bankForSender(from)!.name } : null, text });
+        const outcome = await recordTransaction(phone, tx, { source: 'gmail', dedupText: `gmail:${id}`, mailbox: box, date: tx.date || arrived.date, time: arrived.time, card: creditCardOf(text), account: accountLast4(text), bank: bankForSender(from) ? { id: bankForSender(from)!.id, name: bankForSender(from)!.name } : null, text });
         if (outcome === 'added') added++;
         await logMessage(phone, { key: `gmail:${id}`, source: 'gmail', outcome, at, tx, itemId: transactionDocId(phone, tx, `gmail:${id}`), bank }).catch(() => {});
       });
@@ -607,8 +687,11 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
       notes.push(`Still reading older bank emails (done back to ${upTo}); the rest is added over the next checks.`);
     }
     const message = notes.join(' ') || undefined;
+    // Its own progress on the mailbox; what both share (passwords found, statement states) on the first
+    const both = only(patch, (k) => !isMailboxField(k));
+    if (Object.keys(both).length) await main.update(both);
     await ref.update({
-      ...patch,
+      ...only(patch, isMailboxField),
       lastSyncAt: Date.now(),
       added: FieldValue.increment(added),
       lastError: throttled ? notes[0] : null,
@@ -667,20 +750,17 @@ async function mapLimit<T, R>(items: T[], width: number, fn: (item: T) => Promis
 export async function detectBanks(phone: string, deadline: number): Promise<string[] | null> {
   const ref = links().doc(phone);
   const link = (await ref.get()).data();
-  if (!link || link.status !== 'connected') return null;
-  const token = await accessToken(open(link.token));
-  if (token === 'revoked') {
-    await ref.update({ status: 'reconnect', lastError: 'Gmail access was removed. Connect Gmail again.' });
-    return null;
-  }
+  if (!link) return null;
+  const boxes = await openMailboxes(phone, link);
+  if (!boxes.length) return null;
   const after = (Date.now() - DETECT_DAYS * DAY_MS) / 1000;
   const any = async (senders: string[]) => {
-    if (Date.now() > deadline) return false;
-    const page = await gmail<{ messages?: unknown[] }>(
-      token,
-      `/messages?q=${encodeURIComponent(bankQuery(senders, { after }))}&maxResults=1&fields=messages(id)`,
-    );
-    return !!page.messages?.length;
+    for (const { token } of boxes) {
+      if (Date.now() > deadline) return false;
+      const page = await gmail<{ messages?: unknown[] }>(token, `/messages?q=${encodeURIComponent(bankQuery(senders, { after }))}&maxResults=1&fields=messages(id)`);
+      if (page.messages?.length) return true;
+    }
+    return false;
   };
 
   // "Any other .bank.in bank" matches every .bank.in address (slice's too), so it's never "found".
@@ -712,25 +792,25 @@ export async function saveBankChoices(phone: string, banks: unknown, extra: unkn
   const senders = Array.isArray(extra) ? [...new Set(extra.map((x) => normalizeSender(String(x))).filter((x): x is string => !!x))].slice(0, MAX_EXTRA_SENDERS) : [];
   const ref = links().doc(phone);
   return db.runTransaction(async (t) => {
-    const snap = await t.get(ref);
+    const [snap, secondSnap] = [await t.get(ref), await t.get(boxRef(phone, 2))];
     const link = snap.data();
     if (!snap.exists || !link) return { ok: false as const };
     const before = new Set(sendersFor(link.banks, link.extraSenders));
     const added = sendersFor(ids, senders).some((s) => !before.has(s));
     const patch: Record<string, unknown> = { banks: ids, extraSenders: senders };
-    if (added && link.syncedThrough) {
-      patch.backfillFrom = Date.now() - BACKFILL_DAYS * DAY_MS;
-      patch.backfillUntil = (Math.floor(Number(link.syncedThrough) / 1000) - OVERLAP_SEC) * 1000;
-    }
+    const reread = (through: unknown) => ({ backfillFrom: Date.now() - BACKFILL_DAYS * DAY_MS, backfillUntil: (Math.floor(Number(through) / 1000) - OVERLAP_SEC) * 1000 });
+    if (added && link.syncedThrough) Object.assign(patch, reread(link.syncedThrough));
     t.update(ref, patch);
+    if (added && secondSnap.data()?.syncedThrough) t.update(secondSnap.ref, reread(secondSnap.data()!.syncedThrough));
     return { ok: true as const, banks: ids, extra: senders, rereading: added };
   });
 }
 
 /** Every connected user, least recently checked first, within the time budget. */
 export async function syncAll(deadline: number) {
-  const snap = await links().where('status', '==', 'connected').get();
-  const users = snap.docs
+  // (someone whose first Gmail needs reconnecting may still have a second one to read)
+  const [connected, two] = await Promise.all([links().where('status', '==', 'connected').get(), links().where('hasSecond', '==', true).get()]);
+  const users = [...new Map([...connected.docs, ...two.docs].map((d) => [d.id, d])).values()]
     .map((d) => ({ phone: d.id, last: Number(d.data().lastSyncAt || 0) }))
     .sort((a, b) => a.last - b.last);
   const results: Record<string, SyncResult['status']> = {};
@@ -752,6 +832,8 @@ export type FoundStatement = {
   date: number;
   /** The PDF asks for a password; null until Align has checked it. */
   locked: boolean | null;
+  /** Which mailbox it's in; missing = the first. */
+  box?: Mailbox;
 };
 
 /**
@@ -763,16 +845,17 @@ export async function findStatements(phone: string, deadline = Date.now() + 40_0
   const ref = links().doc(phone);
   const link = (await ref.get()).data();
   if (!link) return { status: 'not_connected', statements: [] };
-  if (link.status !== 'connected') return { status: 'reconnect', statements: [] };
-  const token = await accessToken(open(link.token));
-  if (token === 'revoked') return { status: 'reconnect', statements: [] };
+  const boxes = await openMailboxes(phone, link);
+  if (!boxes.length) return { status: 'reconnect', statements: [] };
   const senders = sendersFor(null, link.extraSenders);
   const after = statementSince(statementMonthsOf(link)) / 1000;
-  const found = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(statementPdfQuery(senders, after))}&maxResults=100`)).messages || []).map((m) => m.id);
   // Remembered answers, unless they came from an older way of sorting account vs card statements
   const known = new Map<string, FoundStatement>(link.statementIndexVersion === INDEX_VERSION ? ((link.statementIndex || []) as FoundStatement[]).map((x) => [x.id, x]) : []);
   const out: FoundStatement[] = [];
-  await pool(found, READ_WIDTH, deadline, async (id) => {
+  for (const [i, { box, token }] of boxes.entries()) {
+  const found = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(statementPdfQuery(senders, after))}&maxResults=100`)).messages || []).map((m) => m.id);
+  const until = Date.now() + (deadline - Date.now()) / (boxes.length - i);
+  await pool(found, READ_WIDTH, until, async (id) => {
     const prev = known.get(id);
     if (prev && prev.locked !== null) { out.push(prev); return; }
     const msg = await gmail<GmailMessage>(token, `/messages/${id}?format=full`);
@@ -795,8 +878,9 @@ export async function findStatements(phone: string, deadline = Date.now() + 40_0
     } catch (e) {
       if (e instanceof GmailThrottled) throw e;
     }
-    out.push({ id, bankId: bank.id, bankName: bank.name, kind, date: Number(msg.internalDate || 0), locked });
+    out.push({ id, bankId: bank.id, bankName: bank.name, kind, date: Number(msg.internalDate || 0), locked, ...(box === 2 ? { box } : {}) });
   });
+  }
   const statements = out.sort((a, b) => b.date - a.date);
   // Remember what was learned (newest 100), including statements this search didn't get to
   const merged = new Map<string, FoundStatement>([...known.entries(), ...statements.map((x) => [x.id, x] as const)]);
@@ -811,10 +895,10 @@ export async function findStatements(phone: string, deadline = Date.now() + 40_0
 export async function checkStatementPassword(phone: string, bankId: string, kind: 'account' | 'card', password: string): Promise<'ok' | 'wrong' | 'unknown'> {
   try {
     const link = (await links().doc(phone).get()).data();
-    if (!link || link.status !== 'connected') return 'unknown';
-    const token = await accessToken(open(link.token));
-    if (token === 'revoked') return 'unknown';
-    const pdfOf = async (id: string) => {
+    if (!link) return 'unknown';
+    const boxes = await openMailboxes(phone, link);
+    if (!boxes.length) return 'unknown';
+    const pdfOf = async (token: string, id: string) => {
       const msg = await gmail<GmailMessage>(token, `/messages/${id}?format=full`);
       const pdf = pdfAttachments(msg).find((a) => a.size <= 5_000_000);
       if (!pdf) return null;
@@ -826,20 +910,24 @@ export async function checkStatementPassword(phone: string, bankId: string, kind
     const known = ((link.statementIndex || []) as FoundStatement[])
       .filter((x) => x.bankId === bankId && x.kind === kind && x.locked === true)
       .sort((a, b) => b.date - a.date)[0];
-    if (known) target = (await pdfOf(known.id))?.buf || null;
+    const knownIn = known && boxes.find((b) => b.box === (known.box || 1));
+    if (known && knownIn) target = (await pdfOf(knownIn.token, known.id))?.buf || null;
     if (!target) {
       const bank = BANKS.find((b) => b.id === bankId);
       const domains = bank ? bank.senders : sendersFor(null, link.extraSenders).filter((d) => bankForSender(`x@${d}`)?.id === bankId);
       if (!domains.length) return 'unknown';
       const q = statementPdfQuery(domains, statementSince(12) / 1000);
-      const ids = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(q)}&maxResults=8`)).messages || []).map((m) => m.id);
-      for (const id of ids) {
-        const got = await pdfOf(id);
-        if (!got || (await isLockedPdf(got.buf)) !== true) continue;
-        const { subject, text } = messageText(got.msg);
-        if (statementKind(bankId, subject, text) !== kind) continue;
-        target = got.buf;
-        break;
+      for (const { token } of boxes) {
+        const ids = ((await gmail<{ messages?: { id: string }[] }>(token, `/messages?q=${encodeURIComponent(q)}&maxResults=8`)).messages || []).map((m) => m.id);
+        for (const id of ids) {
+          const got = await pdfOf(token, id);
+          if (!got || (await isLockedPdf(got.buf)) !== true) continue;
+          const { subject, text } = messageText(got.msg);
+          if (statementKind(bankId, subject, text) !== kind) continue;
+          target = got.buf;
+          break;
+        }
+        if (target) break;
       }
     }
     if (!target) return 'unknown';
@@ -858,7 +946,7 @@ export async function checkStatementPassword(phone: string, bankId: string, kind
 export async function verifySavedPasswords(phone: string, max = 2): Promise<number> {
   const ref = links().doc(phone);
   const link = (await ref.get()).data();
-  if (!link || link.status !== 'connected') return 0;
+  if (!link || (link.status !== 'connected' && !link.hasSecond)) return 0;
   const passwords = (link.statementPasswords || {}) as Record<string, StatementPassword & { checkedAt?: number }>;
   const todo = Object.entries(passwords)
     .filter(([, p]) => p && !p.verified && !(p.checkedAt && Date.now() - p.checkedAt < 6 * 3600_000))

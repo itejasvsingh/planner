@@ -209,3 +209,13 @@ export function useOutbox(owner: string): Snapshot {
     () => stateFor(owner).snapshot,
   );
 }
+
+/** Tries to send everything waiting; true when nothing is left. */
+export async function settleOutbox(owner: string): Promise<boolean> {
+  await flush(owner);
+  const s = stateFor(owner);
+  // Another send may already be running: give it a moment
+  for (let i = 0; i < 20 && s.flushing; i++) await new Promise(r => setTimeout(r, 250));
+  if (s.snapshot.queue.length && !s.flushing) await flush(owner);
+  return s.snapshot.queue.length === 0;
+}

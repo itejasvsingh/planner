@@ -15,7 +15,7 @@ const DAY = 86400000;
 const b64 = s => Buffer.from(s, 'utf8').toString('base64url');
 const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 
-const google = { scope: `openid email ${GMAIL_SCOPE}`, revoked: [], refreshFails: false, apiDisabled: false, throttleAfter: Infinity, gets: 0, queries: [], fetched: [] };
+const google = { email: 'me@gmail.com', scope: `openid email ${GMAIL_SCOPE}`, revoked: [], refreshFails: false, apiDisabled: false, throttleAfter: Infinity, gets: 0, queries: [], fetched: [] };
 const mailbox = [
   { id: 'g1', from: 'alerts@hdfcbank.net', internalDate: String(Date.now() - 3 * DAY), payload: { mimeType: 'text/plain', headers: [{ name: 'Subject', value: 'UPI txn' }], body: { data: b64('Dear Customer, Rs.250.00 has been debited from account **1234 to VPA zomato@hdfcbank ZOMATO on 01-10-26. Your UPI transaction reference number is 427512345678. Never share your OTP.') } } },
   { id: 'g2', from: 'credit_cards@icicibank.com', internalDate: String(Date.now() - 2 * DAY), payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: 'Card alert' }], body: { data: b64('<p>Dear Customer,</p><p>Your ICICI Bank Credit Card XX9876 has been used for a transaction of INR 3,250.00 on Sep 29, 2026 at 11:02:33. Info: AMAZON PAY IN.</p>') } } },
@@ -29,7 +29,7 @@ global.fetch = async (url, opts = {}) => {
   if (u === 'https://oauth2.googleapis.com/token') {
     const form = new URLSearchParams(opts.body);
     if (form.get('grant_type') === 'authorization_code') {
-      const idToken = ['x', b64(JSON.stringify({ email: 'me@gmail.com' })), 'y'].join('.');
+      const idToken = ['x', b64(JSON.stringify({ email: google.email })), 'y'].join('.');
       return json({ access_token: 'at-1', refresh_token: `rt-${form.get('code')}`, scope: google.scope, id_token: idToken });
     }
     return google.refreshFails ? json({ error: 'invalid_grant' }, 400) : json({ access_token: 'at-2' });
@@ -144,9 +144,13 @@ test('revoked access asks the user to reconnect; disconnect revokes and forgets 
   assert.equal((await gmail.linkStatus(PHONE)).lastSyncAt, before, 'an account that needs reconnecting is skipped');
 
   await connect('code2');
-  assert.ok(google.revoked.includes('rt-code1'), 'the replaced key is revoked');
+  assert.ok(!google.revoked.includes('rt-code1'), 'the same Gmail again: revoking its old key would end the new one too');
+  google.email = 'new@gmail.com';
+  await connect('code2b');
+  assert.ok(google.revoked.includes('rt-code2'), 'a different Gmail in its place: the old key is handed back');
+  google.email = 'me@gmail.com';
   await gmail.disconnect(PHONE);
-  assert.ok(google.revoked.includes('rt-code2'));
+  assert.ok(google.revoked.includes('rt-code2b'));
   assert.equal((await db.collection('gmail_links').doc(PHONE).get()).exists, false);
   assert.deepEqual(await gmail.linkStatus(PHONE), { connected: false });
 });
@@ -259,4 +263,53 @@ test('bank picker: finds the banks in Gmail, reads only the chosen ones, and cat
   await gmail.syncGmail(P4, Date.now() + 20000);
   items = (await db.collection('planner_items').where('ownerId', '==', P4).get()).docs.map(d => d.data());
   assert.deepEqual(items.map(i => i.amount).sort((a, b) => a - b), [250, 3250], 'the ICICI card spend now, nothing doubled');
+});
+
+test('two Gmail accounts: both are read, an alert in both counts once, and either can be removed', async () => {
+  const P = '919876500021';
+  const link = () => db.collection('gmail_links').doc(P);
+  const add = async (code, email, second) => { google.email = email; return (await gmail.finishConnect(code, new URL(await gmail.startConnect(P, 'web', second)).searchParams.get('state'))).result; };
+  assert.equal(await add('m1', 'one@gmail.com', false), 'connected');
+  await gmail.saveBankChoices(P, ['hdfc', 'icici'], []);
+  assert.equal(await add('m1b', 'one@gmail.com', true), 'same_email', 'the same Gmail twice adds nothing');
+  assert.equal((await gmail.linkStatus(P)).second, undefined);
+  assert.equal(await add('m2', 'two@gmail.com', true), 'connected');
+  const st = await gmail.linkStatus(P);
+  assert.deepEqual([st.email, st.second.email, st.second.status], ['one@gmail.com', 'two@gmail.com', 'connected']);
+  assert.deepEqual((await link().get()).data().banks, ['hdfc', 'icici'], 'bank choices are shared and kept');
+
+  // The simulated mailbox answers for both, so every alert is in both
+  google.fetched = [];
+  const run = await gmail.syncGmail(P, Date.now() + 40000);
+  assert.equal(run.status, 'ok');
+  assert.deepEqual([...google.fetched].sort(), ['g1', 'g1', 'g2', 'g2', 'g3', 'g3'], 'both mailboxes are read');
+  const items = (await db.collection('planner_items').where('ownerId', '==', P).get()).docs.map(d => d.data());
+  assert.deepEqual(items.map(i => i.amount).sort((a, b) => a - b), [250, 3250], 'each payment once, with or without a bank reference');
+
+  // The export has neither key
+  const { exportAccount } = jiti(path.join(__dirname, '../../lib/accountData.ts'));
+  assert.doesNotMatch(JSON.stringify(await exportAccount(P)), /"token"/);
+
+  // The first one's access is withdrawn: the second is still read, by the 15-minute job too
+  await link().update({ status: 'reconnect' });
+  const before = (await gmail.linkStatus(P)).second.lastSyncAt;
+  await new Promise(res => setTimeout(res, 5));
+  await gmail.syncAll(Date.now() + 40000);
+  assert.ok((await gmail.linkStatus(P)).second.lastSyncAt > before);
+
+  // Removing the first leaves the second in its place, with the shared settings
+  await gmail.disconnect(P, 'first');
+  assert.ok(google.revoked.includes('rt-m1b'));
+  assert.ok(!google.revoked.includes('rt-m2'));
+  const left = await gmail.linkStatus(P);
+  assert.deepEqual([left.email, left.status, left.second], ['two@gmail.com', 'connected', undefined]);
+  assert.deepEqual((await link().get()).data().banks, ['hdfc', 'icici']);
+  assert.equal((await gmail.syncGmail(P, Date.now() + 20000)).status, 'ok');
+
+  // And removing the second leaves the first alone
+  assert.equal(await add('m3', 'three@gmail.com', true), 'connected');
+  await gmail.disconnect(P, 'second');
+  assert.ok(google.revoked.includes('rt-m3'));
+  assert.equal((await gmail.linkStatus(P)).email, 'two@gmail.com');
+  google.email = 'me@gmail.com';
 });

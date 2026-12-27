@@ -2,6 +2,7 @@ import { db } from './firebase';
 import { cardReminderLines, cardSummaries } from './moneyAccounts';
 import { statementLine, type StatementState } from './statementAuto';
 import { bankNameById } from './bankSenders';
+import { isStandIn } from './accountLink';
 
 const API_TOKEN = process.env.WHATSAPP_API_TOKEN || process.env.META_ACCESS_TOKEN;
 const PHONE_ID = process.env.WHATSAPP_PHONE_ID || process.env.PHONE_NUMBER_ID;
@@ -273,8 +274,21 @@ export async function runDailySummaryForUser(userPhone: string, options?: { forc
 
     const summaryMessage = lines.join('\n');
 
-    // 7. Deliver to user via WhatsApp
-    await sendWhatsAppTextMessage(targetPhone, summaryMessage);
+    // 7. Deliver to user via WhatsApp. The day is claimed first: two schedulers call this, and it must go out once.
+    const sessionRef = db.collection('user_sessions').doc(targetPhone);
+    const claimed = options?.force || await db.runTransaction(async (t) => {
+        if ((await t.get(sessionRef)).data()?.lastDailySummaryDate === todayKey) return false;
+        t.set(sessionRef, { lastDailySummaryDate: todayKey }, { merge: true });
+        return true;
+    });
+    if (!claimed) return { success: false, reason: 'Already delivered today' };
+    try {
+        await sendWhatsAppTextMessage(targetPhone, summaryMessage);
+    } catch (e) {
+        // Not delivered: tried again at the next check
+        if (!options?.force) await sessionRef.set({ lastDailySummaryDate: null }, { merge: true });
+        throw e;
+    }
 
     // 8. Update session record
     await db.collection('user_sessions').doc(targetPhone).set({
@@ -289,6 +303,40 @@ export async function runDailySummaryForUser(userPhone: string, options?: { forc
         pendingCount: incompleteTasks.length,
         summaryText: summaryMessage
     };
+}
+
+/** Failed sends are tried again for this long after the chosen time, not all evening. */
+const SUMMARY_WINDOW_MIN = 120;
+
+/**
+ * Daily summaries that are due now, at the time each person chose. Called every 15 minutes (from /api/gmail/sync-all);
+ * the nightly cron alone ran once at 10 pm, so any other time was ignored.
+ */
+export async function runDueSummaries(deadline: number): Promise<{ sent: number }> {
+    const { hours, minutes, todayKey } = getKolkataDateInfo();
+    const nowMin = hours * 60 + minutes;
+    const [prefs, sessions] = await Promise.all([
+        db.collection('planner_settings').where('dailySummaryEnabled', '==', true).get(),
+        db.collection('user_sessions').where('dailySummaryEnabled', '==', true).get(),
+    ]);
+    const phones = new Set([
+        ...prefs.docs.filter((d) => d.id.startsWith('preferences_')).map((d) => d.id.slice('preferences_'.length)),
+        ...sessions.docs.map((d) => d.id),
+    ].filter((p) => /^\d{11,15}$/.test(p) && !isStandIn(p)));
+    let sent = 0;
+    for (const phone of phones) {
+        if (Date.now() > deadline) break;
+        const [pref, sess] = [prefs.docs.find((d) => d.id === `preferences_${phone}`)?.data(), sessions.docs.find((d) => d.id === phone)?.data()];
+        const [h, m] = String(pref?.dailySummaryTime || sess?.dailySummaryTime || '22:00').split(':').map((v) => parseInt(v, 10) || 0);
+        const late = nowMin - (h * 60 + m);
+        if (late < 0 || late > SUMMARY_WINDOW_MIN || sess?.lastDailySummaryDate === todayKey) continue;
+        try {
+            if ((await runDailySummaryForUser(phone)).success) sent++;
+        } catch (e) {
+            console.warn('Daily summary not sent to one person:', (e as Error).message.slice(0, 160));
+        }
+    }
+    return { sent };
 }
 
 /** Nightly card-bill reminder for someone who turned the daily summary off, once a day. */

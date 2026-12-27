@@ -5,30 +5,25 @@ import { Pressable } from '@/components/ui/pressable';
 import { Check } from 'lucide-react-native';
 import { useTheme } from '@/hooks/use-theme';
 import { usePhone } from '@/lib/phone-context';
+import { isStandIn } from '@/lib/phone';
+import { fetchLinkedEmail } from '@/lib/linked-email';
+import { whenSignedIn } from '@/lib/firebase';
 import { useRouter } from 'expo-router';
 
-const isStandIn = (p: string | null) => /^910\d{9}$/.test(String(p || ''));
 const mask = (p: string) => `+${p.slice(0, p.length - 10)} ••••• ${p.slice(-5)}`;
 
 /**
- * Settings → Linked sign-ins: one account, two ways in. An account that signs in with a WhatsApp number can add an email,
- * and an email account can add its WhatsApp number (its data moves to that number). Either way each side is proved with
- * a code, and afterwards either one opens the same account.
+ * Settings → your account: the email that signs in, the WhatsApp number (for the bot; it can't sign in), and the login PIN.
+ * An account made with a WhatsApp number adds its email here; an email account adds its number (its data moves to that
+ * number, which is also how someone who used to sign in with WhatsApp gets their data back). Each is proved with a code.
  */
 export default function LinkScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { phone, firebaseUser, sendCode, verifyCode, sendEmailCode, linkEmail } = usePhone();
   const [email, setEmail] = useState<string | null>(null);
-  // Reads the account's email from its sign-in token; `force` fetches a fresh token (after linking)
-  const readEmail = async (force = false) => {
-    try {
-      const r = await firebaseUser?.getIdTokenResult(force);
-      setEmail(typeof r?.claims.loginEmail === 'string' ? r.claims.loginEmail : null);
-    } catch { /* keep what's shown */ }
-  };
-  useEffect(() => { void readEmail(); // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firebaseUser, phone]);
+  const readEmail = async () => { try { setEmail(await fetchLinkedEmail()); } catch { /* keep what's shown */ } };
+  useEffect(() => whenSignedIn(() => { void readEmail(); }), [firebaseUser, phone]);
 
   const emailOnly = isStandIn(phone);
   const hasPhone = !!phone && !emailOnly && phone !== 'guest';
@@ -46,6 +41,7 @@ export default function LinkScreen() {
     if (!res.ok) return setNote({ ok: false, text: res.message });
     setStep('code');
     setCode('');
+    if (emailOnly && 'template' in res && !res.template) setNote({ ok: true, text: 'No code yet? Send “code” to Align on WhatsApp and it replies with one.' });
   };
   const confirm = async (c = code) => {
     if (c.length !== 6) return setNote({ ok: false, text: 'Enter the 6-digit code.' });
@@ -56,8 +52,8 @@ export default function LinkScreen() {
     if (!res.ok) return setNote({ ok: false, text: res.message });
     setStep('enter');
     setValue('');
-    await readEmail(true);
-    setNote({ ok: true, text: emailOnly ? 'Your WhatsApp number is linked. Your data moved with it.' : 'Your email is linked. It now opens this same account.' });
+    await readEmail();
+    setNote({ ok: true, text: emailOnly ? 'Your number is added. Anything saved under it is here now.' : 'Your email is added. Use it to sign in from now on.' });
   };
 
   const card = [styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }];
@@ -66,7 +62,7 @@ export default function LinkScreen() {
 
   return (
     <ScrollView style={[styles.scroll, { backgroundColor: theme.background }]} contentContainerStyle={styles.content}>
-      <Text style={[styles.title, { color: theme.textSecondary }]}>Signs in with</Text>
+      <Text style={[styles.title, { color: theme.textSecondary }]}>Your account</Text>
       <View style={card}>
         <View style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }]}>
           <Text style={[styles.label, { color: theme.text }]}>WhatsApp number</Text>
@@ -81,15 +77,15 @@ export default function LinkScreen() {
       {both ? (
         <View style={[styles.done, { backgroundColor: theme.incomeSoft }]}>
           <Check color={theme.income} size={18} />
-          <Text style={{ color: theme.income, flex: 1, fontSize: 14, fontWeight: '600' }}>Both are linked. Either one signs you in to this same account.</Text>
+          <Text style={{ color: theme.income, flex: 1, fontSize: 14, fontWeight: '600' }}>All set. Sign in with your email; the WhatsApp bot knows your number.</Text>
         </View>
       ) : phone && phone !== 'guest' ? (
         <View style={{ marginTop: 24, gap: 10 }}>
           <Text style={[styles.title, { color: theme.textSecondary, marginTop: 0 }]}>{emailOnly ? 'Add your WhatsApp number' : 'Add an email'}</Text>
           <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 18 }}>
             {emailOnly
-              ? 'We send a code on WhatsApp to prove the number is yours. Everything you have here moves to that number, so you can use the WhatsApp bot too.'
-              : 'We email a code to prove the address is yours. After that you can sign in with the email or the WhatsApp number, and reach the same data.'}
+              ? 'For the WhatsApp bot, and to get back anything you saved when you signed in with WhatsApp. We send a code there to check the number is yours.'
+              : 'Email is now the only way to sign in. Without one, you can’t get back in after logging out. We send a code to check it’s yours.'}
           </Text>
           {step === 'enter' ? (
             <>
@@ -136,12 +132,11 @@ export default function LinkScreen() {
         <View style={{ marginTop: 24, gap: 10 }}>
           <Text style={[styles.title, { color: theme.textSecondary, marginTop: 0 }]}>Login PIN</Text>
           <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 18 }}>
-            Set or change your 4–8 digit Account Login PIN. This is separate from your device App Lock passcode.
-            Linking both phone and email lets you sign in and reset your PIN via either.
+            A quicker way to sign in than an emailed code. This isn’t the app lock on this phone.
           </Text>
           <Pressable onPress={() => void router.push('/reset-pin' as any)}
             style={[styles.button, { backgroundColor: theme.accentFill }]}>
-            <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 16 }}>Set or change Login PIN</Text>
+            <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 16 }}>Set or change login PIN</Text>
           </Pressable>
         </View>
       )}

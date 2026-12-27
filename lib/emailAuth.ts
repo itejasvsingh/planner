@@ -6,7 +6,7 @@ import { emailConfigured, sendEmail } from './emailSend';
 import { isStandIn, mergeAccounts } from './accountLink';
 
 /**
- * Email sign-in, the backup for WhatsApp: a 6-digit code is emailed; the right code returns a Firebase custom token.
+ * Email sign-in, the only way into Align: a 6-digit code is emailed; the right code returns a Firebase custom token.
  * Everything in Align is keyed by a phone number, so each email gets a stand-in number the first time: `910` and nine
  * digits, a form no real mobile number can have (so it can never collide with, or open, a real person's account).
  * The pairing lives in server-only `email_identities/<hash>` and `email_phones/<phone>`. These accounts have no WhatsApp
@@ -29,7 +29,7 @@ export type EmailStart = { status: 'sent' } | { status: 'error'; message: string
 export async function startEmailLogin(rawEmail: string, ip: string): Promise<EmailStart> {
   const email = normalizeEmail(rawEmail);
   if (!isValidEmail(email)) return { status: 'error', message: 'Enter a valid email address.', http: 400 };
-  if (!emailConfigured()) return { status: 'error', message: 'Email sign-in isn’t switched on yet. Use WhatsApp for now.', http: 503 };
+  if (!emailConfigured()) return { status: 'error', message: 'Email sign-in isn’t switched on yet.', http: 503 };
 
   const [byEmail, byIp, overall] = await Promise.all([
     consumeRateLimit(`emailcode_addr_${emailKey(email)}`, 6, HOUR),
@@ -102,6 +102,12 @@ export async function verifyEmailLogin(rawEmail: string, rawCode: string): Promi
   return { status: 'ok', token, phone };
 }
 
+/** The email that signs in to this number's account, if there is one. */
+export async function linkedEmail(phone: string): Promise<string | null> {
+  const snap = await db.collection('email_identities').where('phone', '==', phone).limit(1).get();
+  return snap.empty ? null : String(snap.docs[0].data().email || '') || null;
+}
+
 export type EmailLink = { status: 'linked'; email: string } | { status: 'error'; message: string; http: number };
 
 /**
@@ -123,7 +129,7 @@ export async function linkEmailToAccount(rawEmail: string, rawCode: string, idTo
   const user = await adminAuth().getUser(uid);
   // The number is in the verified sign-in token (a code sign-in keeps it there, not on the stored user)
   const phone = String(decoded.phone || user.customClaims?.phone || '');
-  if (!phone) return { status: 'error', message: 'Verify your WhatsApp number first.', http: 409 };
+  if (!phone) return { status: 'error', message: 'Sign in again first.', http: 409 };
   if (isStandIn(phone)) return { status: 'error', message: 'This account already signs in with email.', http: 409 };
 
   const idRef = db.collection('email_identities').doc(emailKey(email));

@@ -17,25 +17,58 @@ async function sha256(text: string): Promise<string> {
 
 /* ─────────────────── PIN Helpers ─────────────────── */
 
+/** Wrong tries in a row, kept on the device so restarting the app doesn't reset them. */
+const PIN_TRIES_KEY = 'align_pin_tries';
+export const PIN_LENGTH_KEY = 'align_pin_length';
+
+const saltedHash = (salt: string, pin: string) => sha256(`${salt}:align_lock:${pin}`);
+
+/** The lock belongs to the phone, not to the account's number, so changing the number doesn't lock anyone out. */
 export async function savePin(pin: string): Promise<void> {
-    const phone = (await getItem(PHONE_KEY)) ?? '';
-    const hash = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        pin + 'align_2026_' + phone
-    );
-    await setItem(PIN_HASH_KEY, hash);
+    const salt = Array.from(await Crypto.getRandomBytesAsync(16), (b) => b.toString(16).padStart(2, '0')).join('');
+    await setItem(PIN_HASH_KEY, `v2:${salt}:${await saltedHash(salt, pin)}`);
+    await setItem(PIN_LENGTH_KEY, String(pin.length));
+    await removeItem(PIN_TRIES_KEY);
     await setSecurityEnabled(true);
+}
+
+/** Seconds to wait before the next try: none for the first 5 wrong ones, then 30 s, doubling up to 15 minutes. */
+export async function pinWait(): Promise<number> {
+    const [n, at] = ((await getItem(PIN_TRIES_KEY)) || '0:0').split(':').map(Number);
+    if (!(n >= 5)) return 0;
+    const wait = Math.min(900, 30 * 2 ** (n - 5));
+    return Math.max(0, Math.ceil(wait - (Date.now() - at) / 1000));
 }
 
 export async function verifyPin(input: string): Promise<boolean> {
     const stored = await getItem(PIN_HASH_KEY);
-    if (!stored) return false;
+    if (!stored || (await pinWait()) > 0) return false;
+    let ok: boolean;
+    if (stored.startsWith('v2:')) {
+        const [, salt, hash] = stored.split(':');
+        ok = (await saltedHash(salt, input)) === hash;
+    } else {
+        // Set before the lock stopped depending on the account's number: saved again the new way once it's right
+        const phone = (await getItem(PHONE_KEY)) ?? '';
+        ok = (await sha256(input + 'align_2026_' + phone)) === stored;
+        if (ok) await savePin(input);
+    }
+    if (ok) await removeItem(PIN_TRIES_KEY);
+    else {
+        const n = Number(((await getItem(PIN_TRIES_KEY)) || '0').split(':')[0]) || 0;
+        await setItem(PIN_TRIES_KEY, `${n + 1}:${Date.now()}`);
+    }
+    return ok;
+}
+
+/** For a lock whose length wasn't saved: whether these digits are the whole PIN, without counting a wrong try. */
+export async function matchesOldPin(input: string): Promise<boolean> {
+    const stored = await getItem(PIN_HASH_KEY);
+    if (!stored || stored.startsWith('v2:') || (await pinWait()) > 0) return false;
     const phone = (await getItem(PHONE_KEY)) ?? '';
-    const hash = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        input + 'align_2026_' + phone
-    );
-    return hash === stored;
+    if ((await sha256(input + 'align_2026_' + phone)) !== stored) return false;
+    await savePin(input);
+    return true;
 }
 
 export async function hasPinSet(): Promise<boolean> {
@@ -45,6 +78,8 @@ export async function hasPinSet(): Promise<boolean> {
 
 export async function clearPin(): Promise<void> {
     await removeItem(PIN_HASH_KEY);
+    await removeItem(PIN_LENGTH_KEY);
+    await removeItem(PIN_TRIES_KEY);
     await removeItem(WEB_CRED_KEY);
 }
 

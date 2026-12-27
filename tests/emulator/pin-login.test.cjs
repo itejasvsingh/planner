@@ -47,22 +47,43 @@ after(async () => {
   await deleteApp(app).catch(() => {});
 });
 
-test('POST /api/auth/pin: phone + PIN signs in, wrong PIN rejected, plaintext pin rejected', async () => {
+const keyOf = (email) => crypto.createHash('sha256').update(`email:${email}`).digest('hex').slice(0, 32);
+const MAIL = 'me.pin@example.com';
+const clearLimits = async () => { for (const d of (await db.collection('rate_limits').get()).docs) await d.ref.delete(); };
+
+test('POST /api/auth/pin: a phone number can no longer sign in, even with the right PIN', async () => {
+  await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash('1234') });
+  await db.collection('email_identities').doc(keyOf(MAIL)).set({ email: MAIL, phone: ME });
+  for (const id of [ME, ME.slice(2), `+${ME}`]) assert.equal((await POST(req('POST', { identifier: id, pin: '1234' }))).status, 401, id);
+});
+
+test('POST /api/auth/pin: wrong tries are counted per account, whatever the spelling or address they come from', async () => {
+  await clearLimits();
+  const spell = (i) => (i % 2 ? MAIL.toUpperCase() : `${' '.repeat(i)}${MAIL} `);
+  for (let i = 0; i < 10; i++) assert.equal((await POST(req('POST', { identifier: spell(i), pin: '0000' }, { 'x-forwarded-for': `10.1.0.${i}` }))).status, 401);
+  const right = await POST(req('POST', { identifier: `   ${MAIL}`, pin: '1234' }, { 'x-forwarded-for': '10.2.0.1' }));
+  assert.equal(right.status, 429, 'the 11th try is refused even with the right PIN');
+  assert.match((await right.json()).error, /emailed code/);
+  await clearLimits();
+  assert.equal((await POST(req('POST', { identifier: MAIL, pin: '1234' }))).status, 200);
+});
+
+test('POST /api/auth/pin: email + PIN signs in, wrong PIN rejected, plaintext pin rejected', async () => {
   await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash('1234'), updatedAt: Date.now() });
 
-  let res = await POST(req('POST', { identifier: ME.slice(2), pin: '1234' }));
+  let res = await POST(req('POST', { identifier: MAIL, pin: '1234' }));
   assert.equal(res.status, 200);
   const data1 = await res.json();
   assert.ok(data1.customToken);
   assert.equal(data1.phone, ME);
 
-  res = await POST(req('POST', { identifier: ME.slice(2), pin: '0000' }));
+  res = await POST(req('POST', { identifier: MAIL, pin: '0000' }));
   assert.equal(res.status, 401);
   const data2 = await res.json();
-  assert.equal(data2.error, 'Incorrect phone, email, or PIN.');
+  assert.equal(data2.error, 'Incorrect email or PIN.');
 
   await db.collection('pin_logins').doc(ME).set({ pin: '5678', updatedAt: Date.now() }, { merge: true });
-  res = await POST(req('POST', { identifier: ME.slice(2), pin: '5678' }));
+  res = await POST(req('POST', { identifier: MAIL, pin: '5678' }));
   assert.equal(res.status, 401);
 
   await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash('1234'), updatedAt: Date.now() }, { merge: true });
@@ -112,7 +133,7 @@ test('PUT /api/auth/pin: sets pinHash, deletes legacy pin, fresh token required'
   assert.strictEqual(stored.pin, undefined, 'legacy pin should be deleted');
   assert.ok(stored.pinHash.startsWith('scrypt$'), 'pinHash should use scrypt format');
 
-  const res2 = await POST(req('POST', { identifier: ME.slice(2), pin: '4321' }));
+  const res2 = await POST(req('POST', { identifier: MAIL, pin: '4321' }));
   assert.equal(res2.status, 200);
 });
 
@@ -170,29 +191,6 @@ test('mergeAccounts migrates pin_logins from stand-in to real number', async () 
   await db.collection('pin_logins').doc(real).delete().catch(() => {});
 });
 
-test('POST /api/auth/pin: same account via 10-digit, 0+10-digit, 91+10-digit, +91+10-digit', async () => {
-  // Clear rate limits so IP cap doesn't block repeated spellings
-  await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
-  const pin = '7777';
-  await db.collection('pin_logins').doc(ME).set({ pinHash: scryptHash(pin), updatedAt: Date.now() });
-
-  const spellings = [ME.slice(2), `0${ME.slice(2)}`, ME, `+${ME}`];
-  for (const spelling of spellings) {
-    const res = await POST(req('POST', { identifier: spelling, pin }));
-    assert.equal(res.status, 200, `spelling ${spelling} should succeed`);
-    const data = await res.json();
-    assert.equal(data.phone, ME, `spelling ${spelling} should return canonical phone ${ME}`);
-    const cred = await signInWithCustomToken(auth, data.customToken);
-    const claims = (await cred.user.getIdTokenResult()).claims;
-    assert.equal(claims.phone, ME);
-    assert.ok(Array.isArray(claims.phones) && claims.phones.includes(ME), 'phones claim includes canonical');
-    assert.ok(claims.phones.includes(ME.slice(2)), 'phones claim includes 10-digit');
-    assert.ok(claims.phones.includes(`+${ME}`), 'phones claim includes +91 form');
-    await signOut(auth);
-  }
-  await db.collection('pin_logins').doc(ME).delete().catch(() => {});
-});
-
 test('POST /api/auth/pin: email linked to phone signs in with same PIN', async () => {
   await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
   const email = 'canonlink@example.com';
@@ -218,23 +216,18 @@ test('POST /api/auth/pin: email linked to phone signs in with same PIN', async (
   await db.collection('pin_logins').doc(ME).delete().catch(() => {});
 });
 
-test('POST /api/auth/pin: legacy 10-digit pin_logins doc is migrated to canonical 12-digit', async () => {
+test('POST /api/auth/pin: a PIN still filed under the number without its 91 works', async () => {
   await db.collection('rate_limits').doc('pin_ip_unknown').delete().catch(() => {});
   const tenDigit = ME.slice(2);
   const pin = '5555';
   await db.collection('pin_logins').doc(tenDigit).set({ pinHash: scryptHash(pin), updatedAt: Date.now() });
 
-  const res = await POST(req('POST', { identifier: ME, pin }));
+  const res = await POST(req('POST', { identifier: MAIL, pin }));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.ok(data.customToken);
 
-  assert.equal((await db.collection('pin_logins').doc(tenDigit).get()).exists, false);
-  const canonSnap = await db.collection('pin_logins').doc(ME).get();
-  assert.ok(canonSnap.exists);
-  assert.ok(canonSnap.data().pinHash.startsWith('scrypt$'));
-
-  await db.collection('pin_logins').doc(ME).delete().catch(() => {});
+  await db.collection('pin_logins').doc(tenDigit).delete().catch(() => {});
 });
 
 test('email-only 910 account linking a real phone merges pin_logins under canonical', async () => {
@@ -265,7 +258,7 @@ test('email-only 910 account linking a real phone merges pin_logins under canoni
   const expected = Buffer.from(parts[2], 'hex');
   assert.ok(derived.length === expected.length && crypto.timingSafeEqual(derived, expected), 'PIN merged under canonical');
 
-  const pinRes = await POST(req('POST', { identifier: real.slice(2), pin: '1111' }));
+  const pinRes = await POST(req('POST', { identifier: email, pin: '1111' }));
   assert.equal(pinRes.status, 200);
   const pinData = await pinRes.json();
   assert.equal(pinData.phone, real);

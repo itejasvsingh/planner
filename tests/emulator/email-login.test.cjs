@@ -1,4 +1,4 @@
-// Email sign-in (the backup for WhatsApp) against the local emulators: `npm run test:emulator`. No real email is sent.
+// Email sign-in (the only way in) against the local emulators: `npm run test:emulator`. No real email is sent.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -25,7 +25,7 @@ const lastCode = () => mails[mails.length - 1].text.match(/\b(\d{6})\b/)[1];
 
 const jiti = require('jiti')(__filename);
 const auth = jiti(path.join(__dirname, '../../lib/emailAuth.ts'));
-const { startPhoneLogin, verifyPhoneLogin } = jiti(path.join(__dirname, '../../lib/phoneAuth.ts'));
+const { startPhoneLink, verifyPhoneLink } = jiti(path.join(__dirname, '../../lib/phoneAuth.ts'));
 const { mergeAccounts, isStandIn } = jiti(path.join(__dirname, '../../lib/accountLink.ts'));
 const { db } = jiti(path.join(__dirname, '../../lib/firebase.ts'));
 const { initializeApp, deleteApp } = require('firebase/app');
@@ -119,9 +119,9 @@ test('an email account that adds its WhatsApp number brings its data along, and 
 
   // Prove the number with the WhatsApp code, signed in as the email account: this links it
   await db.collection('auth_codes').doc(R).delete().catch(() => {});
-  assert.equal((await startPhoneLogin(R.slice(2), '10.2.0.2')).status, 'sent');
-  const linked = await verifyPhoneLogin(R, waCode(), idToken);
-  assert.deepEqual(linked, { status: 'linked', phone: R });
+  assert.equal((await startPhoneLink(R.slice(2), '10.2.0.2')).status, 'sent');
+  const linked = await verifyPhoneLink(R, waCode(), idToken);
+  assert.deepEqual([linked.status, linked.phone], ['linked', R]);
 
   const items = (await db.collection('planner_items').where('ownerId', '==', R).get()).docs.map((d) => d.id).sort();
   assert.deepEqual(items, ['mv1', 'mv2', 'mv3'], 'the email account’s items now belong to the real number, next to what it had');

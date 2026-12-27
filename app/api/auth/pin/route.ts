@@ -4,13 +4,13 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, db } from '../../../../lib/firebase';
 import { getPhoneVariants, normalizePhone } from '../../../../lib/phone';
 import { consumeRateLimit } from '../../../../lib/rateLimit';
-import { emailKey } from '../../../../lib/emailAuth';
+import { emailKey, isValidEmail, normalizeEmail } from '../../../../lib/emailAuth';
 
 export const runtime = 'nodejs';
 
 const PIN_RE = /^\d{4,8}$/;
 const FRESH_AUTH_SECONDS = 10 * 60;
-const INVALID_CRED_MSG = 'Incorrect phone, email, or PIN.';
+const INVALID_CRED_MSG = 'Incorrect email or PIN.';
 
 function hashPin(pin: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -44,69 +44,37 @@ function clientIp(req: Request): string {
   return req.headers.get('x-real-ip') || 'unknown';
 }
 
-/** POST /api/auth/pin — body { identifier, pin } → { customToken, phone } */
+/** Wrong tries allowed for one account, however the request is written and wherever it comes from. */
+const PER_ACCOUNT = { max: 10, windowMs: 15 * 60 * 1000, maxPerDay: 40 };
+const TOO_MANY = 'Too many tries. Sign in with an emailed code, or wait 15 minutes.';
+
+/** POST /api/auth/pin: body { identifier: email, pin } → { customToken, phone } */
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
-  const ip = clientIp(req);
-  const identifier = String(body.identifier || '').trim();
+  const email = normalizeEmail(String(body.identifier || ''));
   const pin = String(body.pin || '').trim();
-
-  if (!identifier || !PIN_RE.test(pin)) {
+  if (!isValidEmail(email) || !PIN_RE.test(pin)) {
     return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
   }
 
-  // Rate-limit by IP and by identifier (sha256, case-insensitive).
-  const idHash = crypto.createHash('sha256').update(identifier.toLowerCase()).digest('hex');
-  const [byIp, byId] = await Promise.all([
-    consumeRateLimit(`pin_ip_${ip.replace(/[^a-zA-Z0-9_-]/g, '_')}`, 10, 15 * 60 * 1000),
-    consumeRateLimit(`pin_id_${idHash}`, 10, 15 * 60 * 1000),
+  // By address, and by account: the email is normalised first, so spelling it differently doesn't start a new count
+  const ip = clientIp(req).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const key = emailKey(email);
+  const allowed = await Promise.all([
+    consumeRateLimit(`pin_ip_${ip}`, 20, PER_ACCOUNT.windowMs),
+    consumeRateLimit(`pin_acct_${key}`, PER_ACCOUNT.max, PER_ACCOUNT.windowMs),
+    consumeRateLimit(`pin_day_${key}`, PER_ACCOUNT.maxPerDay, 24 * 60 * 60 * 1000),
   ]);
-  if (!byIp || !byId) {
-    return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
-  }
+  if (allowed.includes(false)) return NextResponse.json({ error: TOO_MANY }, { status: 429 });
 
-  let canonicalPhone: string | null = null;
-  let linkedEmail: string | null = null;
+  const identity = await db.collection('email_identities').doc(key).get();
+  const canonicalPhone = identity.exists ? String(identity.data()?.phone || '') : '';
+  if (!canonicalPhone) return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
 
-  if (identifier.includes('@')) {
-    const email = identifier.toLowerCase();
-    const idRef = db.collection('email_identities').doc(emailKey(email));
-    const snap = await idRef.get();
-    if (!snap.exists) {
-      return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
-    }
-    canonicalPhone = String(snap.data()?.phone || '');
-    linkedEmail = email;
-  } else {
-    canonicalPhone = normalizePhone(identifier);
-    // If the canonical 12-digit pin_logins doc doesn't exist, check for a legacy 10-digit doc
-    // and migrate it to the canonical form.
-    const pinSnapCheck = await db.collection('pin_logins').doc(canonicalPhone).get();
-    if (!pinSnapCheck.exists) {
-      const tenDigit = canonicalPhone.slice(2); // strip the leading '91'
-      const legacySnap = await db.collection('pin_logins').doc(tenDigit).get();
-      if (legacySnap.exists && String(legacySnap.data()?.pinHash || '')) {
-        await db.collection('pin_logins').doc(canonicalPhone).set(
-          { pinHash: String(legacySnap.data()?.pinHash), updatedAt: Date.now() },
-          { merge: true },
-        );
-        await legacySnap.ref.delete();
-      }
-    }
-    const epSnap = await db.collection('email_phones').doc(canonicalPhone).get();
-    if (epSnap.exists) {
-      const ids = await db.collection('email_identities').where('phone', '==', canonicalPhone).limit(1).get();
-      if (!ids.empty) {
-        linkedEmail = String(ids.docs[0].data()?.email || '').toLowerCase();
-      }
-    }
-  }
-
-  if (!canonicalPhone) {
-    return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
-  }
-
-  const pinSnap = await db.collection('pin_logins').doc(canonicalPhone).get();
+  // (An old PIN may still be filed under the number without its 91)
+  const pins = db.collection('pin_logins');
+  const current = await pins.doc(canonicalPhone).get();
+  const pinSnap = current.exists ? current : await pins.doc(canonicalPhone.slice(2)).get();
   const stored = pinSnap.exists ? String(pinSnap.data()?.pinHash || '') : '';
   if (!stored || !verifyPinHash(pin, stored)) {
     return NextResponse.json({ error: INVALID_CRED_MSG }, { status: 401 });
@@ -115,10 +83,12 @@ export async function POST(req: Request) {
   const claims: Record<string, unknown> = {
     phone: canonicalPhone,
     phones: getPhoneVariants(canonicalPhone),
+    loginEmail: email,
   };
-  if (linkedEmail) claims.loginEmail = linkedEmail;
 
-  const token = await adminAuth().createCustomToken(`wa_${canonicalPhone}`, claims);
+  // A right PIN clears the count
+  await Promise.all([`pin_acct_${key}`, `pin_day_${key}`].map((k) => db.collection('rate_limits').doc(k).delete().catch(() => {})));
+  const token = await adminAuth().createCustomToken(`em_${key}`, claims);
   return NextResponse.json({ customToken: token, phone: canonicalPhone });
 }
 
@@ -137,11 +107,11 @@ export async function PUT(req: Request) {
   try {
     decoded = await adminAuth().verifyIdToken(idToken, true);
   } catch {
-    return NextResponse.json({ error: 'Verify your phone or email first.', code: 'REAUTH_REQUIRED' }, { status: 403 });
+    return NextResponse.json({ error: 'Verify your email first.', code: 'REAUTH_REQUIRED' }, { status: 403 });
   }
 
   if (decoded.firebase?.sign_in_provider === 'anonymous') {
-    return NextResponse.json({ error: 'Verify your phone or email first.', code: 'REAUTH_REQUIRED' }, { status: 403 });
+    return NextResponse.json({ error: 'Verify your email first.', code: 'REAUTH_REQUIRED' }, { status: 403 });
   }
 
   const authTimeSec = Number(decoded.auth_time || 0);

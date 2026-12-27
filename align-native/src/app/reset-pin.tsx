@@ -7,6 +7,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { useTheme } from '@/hooks/use-theme';
 import { auth } from '@/lib/firebase';
 import { usePhone } from '@/lib/phone-context';
+import { fetchLinkedEmail } from '@/lib/linked-email';
 import { isPendingPinResetSync, setPendingPinReset } from '@/lib/pin-reset-flag';
 
 const API_BASE = Platform.OS === 'web' ? '' : process.env.EXPO_PUBLIC_API_URL || '';
@@ -16,7 +17,7 @@ export default function ResetPinScreen() {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { firebaseUser, logout } = usePhone();
+  const { firebaseUser, sendEmailCode, verifyEmailCode } = usePhone();
 
   const [checking, setChecking] = useState(true);
   const [needsReauth, setNeedsReauth] = useState(false);
@@ -54,11 +55,33 @@ export default function ResetPinScreen() {
     };
   }, [firebaseUser]);
 
-  async function startReauth(target: 'whatsapp' | 'email') {
+  // Verifying again: a code to the account's own email, checked here, so nothing on this phone is signed out
+  const [email, setEmail] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  async function sendCode() {
     setBusy(true);
-    await setPendingPinReset(true, target);
-    await logout();
-    router.replace(`/login?mode=${target}` as any);
+    setError(null);
+    try {
+      const linked = await fetchLinkedEmail();
+      if (!linked) { setError('Add an email first: Settings → your account.'); return; }
+      const res = await sendEmailCode(linked);
+      if (res.ok) setEmail(linked);
+      else setError(res.message);
+    } catch {
+      setError('Could not reach Align. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function confirmCode(value: string) {
+    if (!email) return;
+    setBusy(true);
+    setError(null);
+    const res = await verifyEmailCode(email, value);
+    setBusy(false);
+    if (res.ok) { setNeedsReauth(false); setEmail(null); }
+    else setError(res.message);
+    setCode('');
   }
 
   async function skipOrBack() {
@@ -125,12 +148,12 @@ export default function ResetPinScreen() {
         <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
           <View style={styles.wrap}>
             <Text style={[styles.title, { color: theme.text }]}>
-              {needsReauth ? 'Verify your identity' : 'Set login PIN'}
+              {needsReauth ? 'First, check it’s you' : 'Set your login PIN'}
             </Text>
             <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
               {needsReauth
-                ? 'For your security, verify with a fresh WhatsApp or Email code before setting or changing your login PIN.'
-                : 'Choose a 4–8 digit PIN to sign in with your phone number or linked email. This is separate from your device App Lock passcode.'}
+                ? (email ? `Enter the 6-digit code we sent to ${email}.` : 'We’ll email you a code before changing your login PIN.')
+                : 'Choose 4 to 8 digits to sign in with your email. This isn’t the app lock on this phone.'}
             </Text>
 
             {checking ? (
@@ -138,16 +161,17 @@ export default function ResetPinScreen() {
             ) : needsReauth ? (
               <View style={styles.form}>
                 {error ? <Text style={[styles.error, { color: theme.red }]}>{error}</Text> : null}
-                <Pressable accessibilityRole="button" disabled={busy} onPress={() => void startReauth('whatsapp')}
-                  style={[styles.button, { backgroundColor: theme.accentFill, opacity: busy ? 0.7 : 1 }]}
-                >
-                  <Text style={[styles.buttonText, { color: theme.onAccent }]}>Verify with WhatsApp code</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" disabled={busy} onPress={() => void startReauth('email')}
-                  style={[styles.secondaryButton, { borderColor: theme.border, backgroundColor: theme.backgroundElement, opacity: busy ? 0.7 : 1 }]}
-                >
-                  <Text style={[styles.buttonText, { color: theme.text }]}>Verify with Email code</Text>
-                </Pressable>
+                {email ? (
+                  <TextInput accessibilityLabel="Code from the email" value={code} autoFocus keyboardType="number-pad" textContentType="oneTimeCode" maxLength={6} textAlign="center" editable={!busy}
+                    placeholder="••••••" placeholderTextColor={theme.textSecondary} style={[inputStyle, styles.pinInput]}
+                    onChangeText={(t) => { const d = t.replace(/\D/g, '').slice(0, 6); setCode(d); setError(null); if (d.length === 6) void confirmCode(d); }} />
+                ) : (
+                  <Pressable accessibilityRole="button" disabled={busy} onPress={() => void sendCode()}
+                    style={[styles.button, { backgroundColor: theme.accentFill, opacity: busy ? 0.7 : 1 }]}
+                  >
+                    <Text style={[styles.buttonText, { color: theme.onAccent }]}>{busy ? 'Sending…' : 'Email me a code'}</Text>
+                  </Pressable>
+                )}
                 <Pressable onPress={() => void skipOrBack()} style={styles.linkBtn}>
                   <Text style={[styles.linkText, { color: theme.blue }]}>Cancel</Text>
                 </Pressable>
@@ -227,7 +251,6 @@ const styles = StyleSheet.create({
   input: { width: '100%', padding: 16, borderRadius: 12, borderWidth: 1, marginBottom: 14 },
   pinInput: { fontSize: 26, letterSpacing: 10, fontWeight: '700' },
   button: { width: '100%', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 4 },
-  secondaryButton: { width: '100%', padding: 16, borderRadius: 12, borderWidth: 1, alignItems: 'center', marginTop: 12 },
   buttonText: { fontSize: 16, fontWeight: '700' },
   error: { fontSize: 14, fontWeight: '600', textAlign: 'center', marginBottom: 12 },
   linkBtn: { marginTop: 18, padding: 8, alignItems: 'center' },

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
-import { Check, ChevronDown, ChevronUp, Plus, ShoppingBag, SlidersHorizontal, Undo2 } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Plus, ShoppingBag, SlidersHorizontal, Undo2, Mail } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import BuyCard from '@/components/BuyCard';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -13,6 +13,7 @@ import { Radius, Shadow } from '@/constants/theme';
 import { addDays, formatDateKey, parseDateKey, timeToMinutes, todayKey, clock } from '@/lib/dates';
 import { moveOptions } from '@/lib/reschedule';
 import { usePhone } from '@/lib/phone-context';
+import { useNeedsEmail } from '@/lib/linked-email';
 import { isTaskForDate, itemDateKey, itemTime, type PlannerItem } from '@/lib/planner-item';
 import { usePlannerItems } from '@/lib/use-planner-items';
 import ItemModal from '@/components/ItemModal';
@@ -30,6 +31,7 @@ export default function DailyScreen() {
   const tabSpace = useTabBarSpace();
   const c = theme;
   const { phone } = usePhone();
+  const needsEmail = useNeedsEmail(phone);
   const { items, loading, error, toggleDone, deleteItem, addItem, refresh, updateItem } = usePlannerItems(phone);
   const [refreshing, setRefreshing] = useState(false);
   if (refreshing && !loading) setRefreshing(false);
@@ -224,6 +226,16 @@ export default function DailyScreen() {
         />
 
         <View style={styles.content}>
+          {needsEmail && (
+            <Pressable accessibilityRole="button" onPress={() => router.push('/settings/link' as any)} style={[styles.emailNotice, { backgroundColor: c.warningSoft }]}>
+              <Mail color={c.warning} size={20} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>Add your email</Text>
+                <Text style={{ color: c.textSecondary, fontSize: 13, lineHeight: 18 }}>It’s now the only way to sign in to this account.</Text>
+              </View>
+              <Text style={{ color: c.warning, fontSize: 14, fontWeight: '700' }}>Add</Text>
+            </Pressable>
+          )}
           {/* Day summary: one line and a thin bar (hidden on an empty day; the empty state says it) */}
           {(loading || allDayTasks.length > 0) && (
             <View style={{ marginBottom: 12 }}>
@@ -436,6 +448,7 @@ export default function DailyScreen() {
 }
 
 const styles = StyleSheet.create({
+  emailNotice: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: Radius.lg, padding: 14, marginBottom: 14 },
   // Floats above the quick-add bar and tab bar.
   undoBar: {
     position: 'absolute',

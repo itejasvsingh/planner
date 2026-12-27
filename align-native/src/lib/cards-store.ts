@@ -13,7 +13,15 @@ let data: MoneyAccounts | null = null;
 let owner: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
-const key = (phone: string) => `align_money_accounts_${phone}`;
+export const cardsCacheKey = (phone: string) => `align_money_accounts_${phone}`;
+const key = cardsCacheKey;
+
+/** Signed out: drop what's in memory. */
+export function forgetCards() {
+  owner = null;
+  data = null;
+  emit();
+}
 
 function set(phone: string, next: MoneyAccounts) {
   if (phone !== owner) return;

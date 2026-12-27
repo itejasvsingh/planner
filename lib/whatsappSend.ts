@@ -24,7 +24,7 @@ export async function sendLoginCode(to: string, code: string): Promise<{ ok: boo
           ],
         },
       }
-    : { type: 'text', text: { body: `${code} is your Align login code. It expires in 10 minutes. Don't share it with anyone.` } };
+    : { type: 'text', text: { body: `${code} is your Align code to link this number. It expires in 10 minutes. Don't share it with anyone.` } };
 
   try {
     const res = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {

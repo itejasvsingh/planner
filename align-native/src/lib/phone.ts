@@ -31,3 +31,6 @@ export function getPhoneVariants(phone: string | null): string[] {
   }
   return Array.from(variants);
 }
+
+/** An email account's stand-in for a phone number (see lib/emailAuth.ts on the server): no real number looks like it. */
+export const isStandIn = (phone: string | null | undefined) => /^910\d{9}$/.test(String(phone || ''));

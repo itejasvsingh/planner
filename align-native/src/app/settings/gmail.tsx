@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Mail, RefreshCw } from 'lucide-react-native';
+import { Mail, Plus, RefreshCw } from 'lucide-react-native';
 
 import { useTheme } from '@/hooks/use-theme';
 import { Radius } from '@/constants/theme';
 import { triggerHaptic } from '@/lib/haptics';
-import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus, type StatementHintStatus } from '@/lib/gmail-connect';
+import { connectGmail, gmailBanks, gmailDisconnect, gmailStatus, gmailSyncNow, type GmailStatus, type MailboxStatus, type StatementHintStatus } from '@/lib/gmail-connect';
 import { gmailStatementHints, gmailSaveStatementHints, gmailClearStatementHints } from '@/lib/gmail-connect';
 import BankPicker from '@/components/BankPicker';
 
@@ -18,6 +18,7 @@ const OUTCOME: Record<string, { ok: boolean; text: string }> = {
   missing_scope: { ok: false, text: 'Gmail permission wasn’t granted. Try again and allow read-only access.' },
   expired: { ok: false, text: 'Timed out. Try connecting again.' },
   failed: { ok: false, text: 'Couldn’t connect Gmail.' },
+  same_email: { ok: false, text: 'You already track that Gmail. Pick a different one to add a second.' },
   cancelled: { ok: false, text: 'Cancelled.' },
 };
 
@@ -39,6 +40,8 @@ export default function GmailScreen() {
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
+  /** The mailbox whose Disconnect was tapped once */
+  const [removing, setRemoving] = useState<'first' | 'second' | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [pickingBanks, setPickingBanks] = useState(false);
   const [hintName, setHintName] = useState('');
@@ -99,15 +102,15 @@ export default function GmailScreen() {
     }
   }, [load]);
 
-  const onConnect = async () => {
+  const onConnect = async (second = false) => {
     setBusy('connect');
     setNote(null);
     try {
-      const outcome = await connectGmail();
+      const outcome = await connectGmail(second);
       if (outcome === 'connected') {
         triggerHaptic('success');
         setNote(OUTCOME.connected);
-        setPickingBanks(true);
+        if (!second) setPickingBanks(true);
         await syncNow(true);
       } else if (outcome) {
         setNote(OUTCOME[outcome] || OUTCOME.failed);
@@ -134,10 +137,12 @@ export default function GmailScreen() {
     }
   }, [params.gmail, router, syncNow]);
 
-  const onDisconnect = async () => {
+  const onDisconnect = async (which: 'first' | 'second') => {
+    if (removing !== which) return setRemoving(which);
     setBusy('disconnect');
     try {
-      await gmailDisconnect();
+      await gmailDisconnect(which);
+      setRemoving(null);
       setPickingBanks(false);
       setNote({ ok: true, text: 'Disconnected.' });
       await load();
@@ -168,19 +173,48 @@ export default function GmailScreen() {
 
   const connected = status?.connected ? status : null;
 
+  const mailbox = (which: 'first' | 'second', m: MailboxStatus) => (
+    <View key={which} style={{ gap: 2 }}>
+      <View style={styles.head}>
+        <Mail color={m.status === 'connected' ? c.accent : c.warning} size={20} />
+        <Text style={[styles.title, { color: c.text, flex: 1 }]} numberOfLines={1}>{m.email || 'Gmail'}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${m.email}`} disabled={busy !== null} hitSlop={10} onPress={() => void onDisconnect(which)}>
+          <Text style={{ color: c.expense, fontWeight: '700', fontSize: 14 }}>{removing === which ? (busy === 'disconnect' ? 'Removing…' : 'Tap to confirm') : 'Remove'}</Text>
+        </Pressable>
+      </View>
+      <Text style={[styles.sub, { color: m.status === 'connected' ? c.textSecondary : c.warning }]}>
+        {m.status === 'connected' ? `Checked ${ago(m.lastSyncAt)} · ${m.added} added` : 'Google stopped sharing this one. Connect it again.'}
+      </Text>
+      {m.status !== 'connected' && (
+        <Pressable accessibilityRole="button" disabled={busy !== null} hitSlop={8} onPress={() => void onConnect(which === 'second')} style={{ alignSelf: 'flex-start', paddingVertical: 6 }}>
+          <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>Connect again</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.background }} contentContainerStyle={styles.content}>
       <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
-        <View style={styles.head}>
-          <Mail color={c.accent} size={20} />
-          <Text style={[styles.title, { color: c.text }]}>{connected ? connected.email || 'Gmail connected' : 'Gmail auto-import'}</Text>
-        </View>
-        <Text style={[styles.sub, { color: c.textSecondary }]}>
-          {connected
-            ? `Last sync: ${ago(connected.lastSyncAt)} · ${connected.added} added`
-            : 'Read-only bank alerts every 15 min. Emails are not stored.'}
-        </Text>
-
+        {connected ? (
+          <>
+            {mailbox('first', connected)}
+            {connected.second ? mailbox('second', connected.second) : (
+              <Pressable accessibilityRole="button" disabled={busy !== null} onPress={() => void onConnect(true)} style={[styles.addSecond, { borderColor: c.border }]}>
+                <Plus color={c.accent} size={18} />
+                <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>{busy === 'connect' ? 'Opening Google…' : 'Add another Gmail'}</Text>
+              </Pressable>
+            )}
+          </>
+        ) : (
+          <>
+            <View style={styles.head}>
+              <Mail color={c.accent} size={20} />
+              <Text style={[styles.title, { color: c.text }]}>Track money from Gmail</Text>
+            </View>
+            <Text style={[styles.sub, { color: c.textSecondary }]}>Reads only your banks’ emails, every 15 minutes. You can add two Gmail accounts. Emails are not stored.</Text>
+          </>
+        )}
         {note && (
           <Text style={{ color: note.ok ? c.income : c.warning, fontSize: 13, fontWeight: '600' }}>{note.text}</Text>
         )}
@@ -200,9 +234,6 @@ export default function GmailScreen() {
               <Pressable disabled={busy !== null} onPress={() => void syncNow()} style={[styles.btn, { backgroundColor: c.accentFill, flex: 1 }]}>
                 {busy === 'sync' ? <ActivityIndicator color={c.onAccent} /> : <RefreshCw color={c.onAccent} size={16} />}
                 <Text style={{ color: c.onAccent, fontWeight: '700' }}>Sync now</Text>
-              </Pressable>
-              <Pressable disabled={busy !== null} onPress={() => void onDisconnect()} style={[styles.btn, { backgroundColor: c.backgroundMuted }]}>
-                <Text style={{ color: c.expense, fontWeight: '700' }}>{busy === 'disconnect' ? '…' : 'Disconnect'}</Text>
               </Pressable>
             </View>
           </>
@@ -280,6 +311,7 @@ export default function GmailScreen() {
 }
 
 const styles = StyleSheet.create({
+  addSecond: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderStyle: 'dashed', borderRadius: Radius.md, paddingVertical: 13 },
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: 16, paddingBottom: 88, gap: 14 },
   card: { borderRadius: Radius.lg, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },

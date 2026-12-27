@@ -11,6 +11,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useThemeMode } from '@/lib/theme-context';
 import { tintColors, type TintKey } from '@/lib/categories';
 import { usePhone } from '@/lib/phone-context';
+import { useNeedsEmail } from '@/lib/linked-email';
 import { triggerHaptic } from '@/lib/haptics';
 import { db } from '@/lib/firebase';
 import { setAutoPin, useAutoPin } from '@/lib/places-store';
@@ -112,8 +113,11 @@ export default function SettingsScreen() {
 
   const cycleTheme = () => setMode(themeMode === 'system' ? 'light' : themeMode === 'light' ? 'dark' : 'system');
 
-  const signOut = () => {
-    logout();
+  const needsEmail = useNeedsEmail(phone);
+  const [leaving, setLeaving] = useState<'ask' | 'busy' | null>(null);
+  const signOut = async () => {
+    setLeaving('busy');
+    await logout();
     router.replace('/login');
   };
 
@@ -137,7 +141,7 @@ export default function SettingsScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
     >
       <Group c={c}>
-        <Row c={c} icon={<UserRound color={c.textSecondary} size={20} />} label={name} subtitle="Number, email and PIN" onPress={() => router.push('/settings/link' as any)} last />
+        <Row c={c} icon={<UserRound color={c.textSecondary} size={20} />} label={name} subtitle={needsEmail ? 'Add your email so you can sign in again' : 'Email, WhatsApp number and PIN'} onPress={() => router.push('/settings/link' as any)} last />
       </Group>
 
       <Group c={c} title="Add money automatically">
@@ -167,10 +171,34 @@ export default function SettingsScreen() {
         <Row c={c} tint="gray" icon={<FileUp color={tintColors('gray', c.isDark).fg} size={18} />} label="Your data" subtitle="Download a copy or delete your account" onPress={() => router.push('/settings/data' as any)} last />
       </Group>
 
-      <Group c={c}>
-        <Row c={c} tint="red" icon={<LogOut color={c.red} size={17} />} label={phone || firebaseUser ? 'Log out' : 'Sign in'}
-          onPress={signOut} destructive last />
-      </Group>
+      {leaving ? (
+        <View style={[styles.group, { backgroundColor: c.backgroundElement, borderColor: c.border, padding: 16, gap: 14 }]}>
+          <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>{needsEmail ? 'Add your email first' : 'Log out?'}</Text>
+          <Text style={{ color: c.textSecondary, fontSize: 14, lineHeight: 20 }}>
+            {needsEmail
+              ? 'Email is the only way to sign in now. Without one you couldn’t get back into this account.'
+              : 'Bank SMS, reminders and the app lock are switched off on this phone. Your data stays in your account.'}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable accessibilityRole="button" disabled={leaving === 'busy'} onPress={() => setLeaving(null)} style={[styles.choice, { backgroundColor: c.backgroundMuted }]}>
+              <Text style={{ color: c.text, fontWeight: '700' }}>Cancel</Text>
+            </Pressable>
+            {needsEmail ? (
+              <Pressable accessibilityRole="button" onPress={() => { setLeaving(null); router.push('/settings/link' as any); }} style={[styles.choice, { backgroundColor: c.accentFill }]}>
+                <Text style={{ color: c.onAccent, fontWeight: '700' }}>Add email</Text>
+              </Pressable>
+            ) : (
+              <Pressable accessibilityRole="button" disabled={leaving === 'busy'} onPress={() => void signOut()} style={[styles.choice, { backgroundColor: c.expenseFill }]}>
+                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{leaving === 'busy' ? 'Logging out…' : 'Log out'}</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      ) : (
+        <Group c={c}>
+          <Row c={c} tint="red" icon={<LogOut color={c.red} size={17} />} label="Log out" onPress={() => setLeaving('ask')} destructive last />
+        </Group>
+      )}
 
 
     </ScrollView>
@@ -179,6 +207,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  choice: { flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: Radius.md },
   content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12 },
   groupWrap: { marginBottom: 24 },
   groupTitle: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4, marginLeft: 16, marginBottom: 7 },

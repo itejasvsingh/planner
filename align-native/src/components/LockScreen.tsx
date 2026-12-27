@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, TouchableOpacity, Animated, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Text, TextInput } from '@/components/ui/text';
+import { Text } from '@/components/ui/text';
 import {
     checkBiometricAvailability,
     promptBiometric,
     hasPinSet,
     savePin,
     verifyPin,
-    clearPin,
+    matchesOldPin,
+    pinWait,
+    PIN_LENGTH_KEY,
     setSecurityEnabled,
     BiometricAvailability,
 } from '../lib/auth';
@@ -24,15 +26,14 @@ interface LockScreenProps {
     onUnlock: () => void;
     onCancel?: () => void;
     initialStage?: AuthStage;
-    onPhoneConfirmed?: (phone: string) => void;
-    currentPhone?: string | null;
+    /** Forgot the PIN: signs out, so getting back in needs the account's email. */
+    onForgot?: () => Promise<void>;
 }
 
-const PIN_LENGTH_KEY = 'align_pin_length';
-
-async function getSavedPinLength(): Promise<4 | 6> {
+/** null: set before the length was saved, so it could be either. */
+async function getSavedPinLength(): Promise<4 | 6 | null> {
     const v = await getItem(PIN_LENGTH_KEY);
-    return v === '6' ? 6 : 4;
+    return v === '6' ? 6 : v === '4' ? 4 : null;
 }
 
 function PinDots({ filled, total, shakeAnim }: { filled: number; total: number; shakeAnim: Animated.Value }) {
@@ -116,8 +117,7 @@ export default function LockScreen({
     onUnlock,
     onCancel,
     initialStage = 'locked',
-    onPhoneConfirmed,
-    currentPhone,
+    onForgot,
 }: LockScreenProps) {
     const [stage, setStage] = useState<AuthStage>(initialStage === 'set-pin' ? 'choose-length' : initialStage);
     const [pinLength, setPinLength] = useState<4 | 6>(4);
@@ -127,13 +127,14 @@ export default function LockScreen({
     const [wrongCount, setWrongCount] = useState(0);
     const [biometryType, setBiometryType] = useState<BiometricAvailability>('none');
     const [biometricTried, setBiometricTried] = useState(false);
-    const [forgotPhone, setForgotPhone] = useState('');
+    const [lengthKnown, setLengthKnown] = useState(true);
+    const [leaving, setLeaving] = useState(false);
     const shakeAnim = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
-        getSavedPinLength().then(setPinLength);
+        if (initialStage === 'locked') getSavedPinLength().then(len => { setPinLength(len ?? 6); setLengthKnown(len !== null); });
         checkBiometricAvailability().then(setBiometryType);
-    }, []);
+    }, [initialStage]);
 
     useEffect(() => {
         if (stage !== 'locked' || biometricTried || biometryType === 'none') return;
@@ -169,6 +170,11 @@ export default function LockScreen({
         setPin(next);
         setMessage('');
 
+        // Length not saved (an older lock): four digits may already be the whole PIN
+        if (stage === 'locked' && !lengthKnown && next.length === 4 && await matchesOldPin(next)) {
+            onUnlock();
+            return;
+        }
         if (next.length < pinLength) return;
 
         if (stage === 'locked') {
@@ -180,7 +186,8 @@ export default function LockScreen({
                 setPin('');
                 const newWrong = wrongCount + 1;
                 setWrongCount(newWrong);
-                doShake(newWrong >= 3 ? 'Too many attempts. Forgot PIN?' : 'Wrong PIN');
+                const wait = await pinWait();
+                doShake(wait > 0 ? `Too many tries. Wait ${wait < 60 ? `${wait} seconds` : `${Math.ceil(wait / 60)} min`}.` : 'Wrong PIN');
             }
         } else if (stage === 'set-pin') {
             setFirstPin(next);
@@ -198,28 +205,12 @@ export default function LockScreen({
                 setFirstPin('');
             }
         }
-    }, [pin, pinLength, stage, wrongCount, firstPin, doShake, onUnlock]);
-
-    const handleForgotPin = useCallback(() => {
-        const digits = forgotPhone.replace(/\D/g, '');
-        const normalized = digits.length === 10 ? `91${digits}` : digits;
-        const stored = currentPhone?.replace(/\D/g, '') ?? '';
-        if (normalized === stored || digits === stored) {
-            clearPin();
-            setPin('');
-            setFirstPin('');
-            setStage('choose-length');
-            setMessage('PIN cleared. Choose a new PIN length.');
-            if (onPhoneConfirmed) onPhoneConfirmed(normalized);
-        } else {
-            doShake("Phone number doesn't match");
-        }
-    }, [forgotPhone, currentPhone, doShake, onPhoneConfirmed]);
+    }, [pin, pinLength, lengthKnown, stage, wrongCount, firstPin, doShake, onUnlock]);
 
     const stageTitle = 
         stage === 'choose-length' ? 'Choose PIN Length' : 
         stage === 'set-pin' ? 'Create PIN' : 
-        stage === 'forgot-pin' ? 'Reset PIN' :
+        stage === 'forgot-pin' ? 'Forgot your PIN?' :
         'Unlock';
 
     return (
@@ -238,7 +229,7 @@ export default function LockScreen({
                 </View>
                 <Text style={styles.title}>{stageTitle}</Text>
                 <Text style={[styles.subtitle, { color: message && !message.includes('confirm') && !message.includes('cleared') ? C.expense : C.textSecondary }]}>
-                    {message || (stage === 'forgot-pin' ? 'Enter your phone number' : 'Enter your PIN')}
+                    {message || (stage === 'forgot-pin' ? 'Sign in with your email again to get back in' : 'Enter your PIN')}
                 </Text>
             </View>
 
@@ -258,22 +249,14 @@ export default function LockScreen({
             )}
 
             {stage === 'forgot-pin' && (
-                <View style={{ width: '100%', maxWidth: 280, alignItems: 'center' }}>
-                    <Animated.View style={{ transform: [{ translateX: shakeAnim }], width: '100%', marginBottom: 12 }}>
-                        <TextInput 
-                            style={styles.phoneInput}
-                            keyboardType="phone-pad"
-                            placeholder="e.g. 919876543210"
-                            placeholderTextColor={C.textTertiary}
-                            value={forgotPhone}
-                            onChangeText={(t) => { setForgotPhone(t); setMessage(''); }}
-                            autoFocus
-                        />
-                    </Animated.View>
-                    <TouchableOpacity onPress={handleForgotPin} style={styles.verifyBtn}>
-                        <Text style={{ color: C.onAccent, fontSize: 15, fontWeight: '800' }}>Verify & Reset PIN</Text>
+                <View style={{ width: '100%', maxWidth: 300, alignItems: 'center' }}>
+                    <Text style={{ color: C.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 20 }}>
+                        Align signs you out on this phone and removes the lock. Your data is safe: sign in with your email, then set a new PIN.
+                    </Text>
+                    <TouchableOpacity accessibilityRole="button" disabled={leaving} onPress={() => { setLeaving(true); void onForgot?.().finally(() => setLeaving(false)); }} style={styles.verifyBtn}>
+                        <Text style={{ color: C.onAccent, fontSize: 15, fontWeight: '800' }}>{leaving ? 'Signing out…' : 'Sign out'}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => { setStage('locked'); setMessage(''); }} style={{ marginTop: 12, padding: 8 }}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => { setStage('locked'); setMessage(''); }} style={{ marginTop: 12, padding: 8 }}>
                         <Text style={{ color: C.textTertiary, fontSize: 13 }}>Cancel</Text>
                     </TouchableOpacity>
                 </View>
@@ -295,7 +278,7 @@ export default function LockScreen({
                 </TouchableOpacity>
             )}
 
-            {stage === 'locked' && wrongCount >= 1 && (
+            {stage === 'locked' && !!onForgot && wrongCount >= 1 && (
                 <TouchableOpacity onPress={() => { setStage('forgot-pin'); setPin(''); setMessage(''); }} style={{ marginTop: 24, padding: 8 }}>
                     <Text style={{ color: C.textTertiary, fontSize: 13 }}>Forgot PIN?</Text>
                 </TouchableOpacity>
@@ -393,18 +376,6 @@ const styles = StyleSheet.create({
         color: C.textTertiary,
         fontSize: 12,
         fontWeight: '500',
-    },
-    phoneInput: {
-        width: '100%',
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-        borderRadius: 14,
-        borderWidth: 1.5,
-        borderColor: C.border,
-        backgroundColor: C.backgroundElement,
-        color: C.text,
-        fontSize: 16,
-        textAlign: 'center',
     },
     verifyBtn: {
         width: '100%',

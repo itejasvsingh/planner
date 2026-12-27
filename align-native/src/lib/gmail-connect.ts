@@ -9,7 +9,8 @@ const AUTO_SYNC_EVERY_MS = 15 * 60 * 1000;
 
 export type GmailStatus =
   | { connected: false }
-  | { connected: true; email: string; status: 'connected' | 'reconnect'; lastSyncAt: number | null; added: number; lastError: string | null };
+  | ({ connected: true; /** The other Gmail, when two are tracked */ second?: MailboxStatus } & MailboxStatus);
+export type MailboxStatus = { email: string; status: 'connected' | 'reconnect'; lastSyncAt: number | null; added: number; lastError: string | null };
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await auth.currentUser?.getIdToken();
@@ -24,7 +25,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const gmailStatus = () => call<GmailStatus>('/api/gmail/status');
 export const gmailSyncNow = () => call<{ status: string; added: number; checked: number; message?: string }>('/api/gmail/sync', { method: 'POST' });
-export const gmailDisconnect = () => call<{ connected: false }>('/api/gmail/disconnect', { method: 'POST' });
+export const gmailDisconnect = (which: 'first' | 'second') => call<GmailStatus>('/api/gmail/disconnect', { method: 'POST', body: JSON.stringify({ which }) });
 
 export type BankChoices = { banks: { id: string; name: string }[]; selected: string[] | null; detected: string[] | null; extra: string[] };
 export const gmailBanks = () => call<BankChoices>('/api/gmail/banks');
@@ -35,11 +36,11 @@ export const gmailSaveBanks = (banks: string[], extra: string[]) =>
 /**
  * Opens Google's consent screen. On the web the page navigates away and Google sends it back to
  * /settings/gmail?gmail=…; in the app an auth browser opens and closes on the align:// redirect.
- * Returns the outcome in the app, or null on the web (the page reloads).
+ * Returns the outcome in the app, or null on the web (the page reloads). `second`: add another Gmail beside the first.
  */
-export async function connectGmail(): Promise<string | null> {
+export async function connectGmail(second = false): Promise<string | null> {
   const returnTo = Platform.OS === 'web' ? 'web' : 'app';
-  const { url } = await call<{ url: string }>('/api/gmail/start', { method: 'POST', body: JSON.stringify({ returnTo }) });
+  const { url } = await call<{ url: string }>('/api/gmail/start', { method: 'POST', body: JSON.stringify({ returnTo, second }) });
   if (Platform.OS === 'web') {
     window.location.href = url;
     return null;
@@ -58,7 +59,7 @@ export function startGmailAutoSync() {
     await setItem(LAST_AUTO_SYNC, String(Date.now()));
     try {
       const s = await gmailStatus();
-      if (s.connected && s.status === 'connected') await gmailSyncNow();
+      if (s.connected && (s.status === 'connected' || s.second?.status === 'connected')) await gmailSyncNow();
     } catch { /* offline or not set up; the 15-minute server job still runs */ }
   };
   void run();

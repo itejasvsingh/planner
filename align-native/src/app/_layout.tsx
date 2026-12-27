@@ -26,7 +26,7 @@ SplashScreen.preventAutoHideAsync();
 
 function RootNav() {
   const { scheme: colorScheme } = useThemeMode();
-  const { ready, phone } = usePhone();
+  const { ready, phone, logout } = usePhone();
   const [fontsLoaded, fontError] = useFonts(FONT_ASSETS);
   // Never hold the app for fonts: after 1.2 s it opens with the system font and the new one swaps in when it arrives
   const [fontGaveUp, setFontGaveUp] = useState(false);
@@ -99,7 +99,7 @@ function RootNav() {
 
   // If locked, render the LockScreen entirely over the app
   if (isLocked) {
-    return <LockScreen onUnlock={() => setIsLocked(false)} currentPhone={phone} />;
+    return <LockScreen onUnlock={() => setIsLocked(false)} onForgot={async () => { await logout(); setIsLocked(false); }} />;
   }
 
   return (

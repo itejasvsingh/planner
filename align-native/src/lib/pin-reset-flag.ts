@@ -1,55 +1,31 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+/** "Forgot PIN" was tapped: once the emailed code signs the person in, they go straight to choosing a new PIN. */
 const KEY = 'pendingPinReset';
-const MODE_KEY = 'pendingPinResetMode';
 
-export type ResetVerifyMode = 'whatsapp' | 'email';
-
-let memPending = false;
-let memMode: ResetVerifyMode | null = null;
+let pending = false;
 let loaded = false;
 
 export async function loadPendingPinReset(): Promise<boolean> {
-  if (loaded) return memPending;
+  if (loaded) return pending;
   try {
-    const [val, mode] = await Promise.all([
-      AsyncStorage.getItem(KEY),
-      AsyncStorage.getItem(MODE_KEY),
-    ]);
-    memPending = val === 'true';
-    memMode = mode === 'email' || mode === 'whatsapp' ? mode : null;
+    pending = (await AsyncStorage.getItem(KEY)) === 'true';
   } catch {
-    memPending = false;
-    memMode = null;
+    pending = false;
   }
   loaded = true;
-  return memPending;
+  return pending;
 }
 
 export function isPendingPinResetSync(): boolean {
-  return memPending;
+  return pending;
 }
 
-export function getPendingPinResetModeSync(): ResetVerifyMode | null {
-  return memMode;
-}
-
-export async function setPendingPinReset(
-  pending: boolean,
-  mode: ResetVerifyMode | null = null,
-): Promise<void> {
-  memPending = pending;
-  memMode = pending ? mode : null;
+export async function setPendingPinReset(next: boolean): Promise<void> {
+  pending = next;
   loaded = true;
   try {
-    if (pending) {
-      await AsyncStorage.setItem(KEY, 'true');
-      if (mode) await AsyncStorage.setItem(MODE_KEY, mode);
-      else await AsyncStorage.removeItem(MODE_KEY);
-    } else {
-      await AsyncStorage.multiRemove([KEY, MODE_KEY]);
-    }
-  } catch {
-    // keep in-memory state
-  }
+    if (next) await AsyncStorage.setItem(KEY, 'true');
+    else await AsyncStorage.removeItem(KEY);
+  } catch { /* kept in memory */ }
 }

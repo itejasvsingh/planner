@@ -25,7 +25,15 @@ let data: HoldingsData | null = null;
 let owner: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
-const key = (phone: string) => `align_holdings_${phone}`;
+export const holdingsCacheKey = (phone: string) => `align_holdings_${phone}`;
+const key = holdingsCacheKey;
+
+/** Signed out: drop what's in memory. */
+export function forgetHoldings() {
+  owner = null;
+  data = null;
+  emit();
+}
 
 function set(phone: string, next: HoldingsData) {
   if (phone !== owner || !next || !Array.isArray(next.holdings)) return;

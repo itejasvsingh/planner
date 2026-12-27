@@ -33,7 +33,7 @@ const sameDirection = (a: string, b: string) => a === b || ((a === 'transfer' ||
 /** A transaction as saved: your rules can turn an expense into a transfer. */
 type Recorded = Omit<ParsedTransaction, 'type'> & { type: ParsedTransaction['type'] | 'transfer' };
 
-async function recordedElsewhere(phone: string, tx: Recorded, date: string, source: Channel) {
+async function recordedElsewhere(phone: string, tx: Recorded, date: string, source: Channel, mailbox: number) {
   for (const d of [date, shiftDate(date, -1), shiftDate(date, 1)]) {
     const onDay = db.collection('planner_items').where('ownerId', '==', phone).where('date', '==', d);
     // A payment split with friends keeps only your share as its amount; the bank amount is the split's total.
@@ -45,7 +45,9 @@ async function recordedElsewhere(phone: string, tx: Recorded, date: string, sour
       const x = doc.data();
       // Deleted in the app: kept as a marker so the same payment isn't added again from any source
       const xType = x.type === 'deleted' ? String(x.deletedType) : String(x.type);
-      if (!sameDirection(xType, tx.type) || !AUTOMATIC.includes(x.source) || x.source === source) continue;
+      if (!sameDirection(xType, tx.type) || !AUTOMATIC.includes(x.source)) continue;
+      // The same channel twice is two payments, except one alert that reached both of a person's Gmail accounts
+      if (x.source === source && !(source === 'gmail' && (x.mailbox || 1) !== mailbox)) continue;
       if (tx.ref && x.ref && String(x.ref) !== tx.ref) continue;
       return true;
     }
@@ -76,7 +78,7 @@ export async function recordTransaction(
   /** `card`: the credit card it was spent on, so the card's outstanding can include it. */
   /** `text`: the message (not stored), to recognise transfers between your own accounts. */
   /** `rules`: your payee rules, when the caller already has them (many rows at once). */
-  opts: { source: Channel; dedupText: string; date: string; time?: string | null; card?: { last4: string } | null; account?: string | null; /** The bank an account alert came from, so an account with no quoted balance can still be listed by name. */ bank?: { id: string; name: string } | null; docId?: string; text?: string; rules?: { merchants: Record<string, string>; transfers: Record<string, string> } },
+  opts: { source: Channel; dedupText: string; /** Which of the person's two Gmail accounts it came from */ mailbox?: 1 | 2; date: string; time?: string | null; card?: { last4: string } | null; account?: string | null; /** The bank an account alert came from, so an account with no quoted balance can still be listed by name. */ bank?: { id: string; name: string } | null; docId?: string; text?: string; rules?: { merchants: Record<string, string>; transfers: Record<string, string> } },
 ): Promise<'added' | 'duplicate'> {
   let tx: Recorded = parsed;
   // `docId`: statement rows use the ids manual statement import gives them, so the two never double up
@@ -88,7 +90,7 @@ export async function recordTransaction(
   if (transferTo || (tx.type !== 'income' && SELF_TRANSFER.test(`${tx.merchant} ${opts.text || ''}`))) {
     tx = { ...tx, type: 'transfer', category: transferTo || 'Self Transfer' };
   }
-  if (await recordedElsewhere(phone, tx, opts.date, opts.source)) return 'duplicate';
+  if (await recordedElsewhere(phone, tx, opts.date, opts.source, opts.mailbox || 1)) return 'duplicate';
   const category = tx.type === 'transfer' ? tx.category : ruleFor(rules.merchants, tx.merchant) || tx.category;
 
   const created = await db.runTransaction(async (t) => {
@@ -105,6 +107,7 @@ export async function recordTransaction(
       tags: [category],
       splits: [],
       source: opts.source,
+      ...(opts.mailbox === 2 ? { mailbox: 2 } : {}),
       ref: tx.ref || null,
       ...(opts.card ? { cardLast4: opts.card.last4 } : opts.account ? { accountLast4: opts.account, ...(opts.bank ? { bankId: opts.bank.id, bankName: opts.bank.name } : {}) } : {}),
       autoDetected: true,

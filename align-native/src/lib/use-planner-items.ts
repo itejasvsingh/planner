@@ -109,6 +109,19 @@ function setShared(owner: string, patch: { items?: PlannerItem[]; loading?: bool
   if (persist && patch.items !== undefined) schedulePersist(owner);
 }
 
+/** Signed out: stop listening and drop this account's items from memory. */
+export function forgetItems(owner: string) {
+  const s = shared.get(owner);
+  if (!s) return;
+  if (s.persistTimer) clearTimeout(s.persistTimer);
+  s.persistTimer = null;
+  if (s.stop) s.stop();
+  s.stop = null;
+  s.items = [];
+  s.deletedIds = [];
+  emit(s);
+}
+
 /** Starts the device cache load and the Firestore listener for `owner`; returns a function that stops them. */
 function startSync(owner: string): () => void {
   const phoneVariants = getPhoneVariants(owner);
