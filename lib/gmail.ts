@@ -341,8 +341,11 @@ const PARSER_VERSION = 4;
  * Progress only moves past an unbroken run of emails that were read, so a check cut short (deadline or
  * Gmail asking to slow down) loses nothing.
  */
-/** `opts.statements`: how many statement PDFs to open this time (2 by default; more when you ask to find them). */
-export async function syncGmail(phone: string, deadline: number, opts: { statements?: number } = {}): Promise<SyncResult> {
+/**
+ * `opts.statements`: how many statement PDFs to open this time (2 by default). `opts.only`: nothing but statements, for
+ * someone waiting for theirs: reading alerts first takes most of the time (all of it while the history is being read).
+ */
+export async function syncGmail(phone: string, deadline: number, opts: { statements?: number; only?: 'statements' } = {}): Promise<SyncResult> {
   const link = (await links().doc(phone).get()).data();
   if (!link?.hasSecond) return syncMailbox(phone, 1, deadline, opts);
   // Two mailboxes share the time; the one checked longer ago goes first, so neither is starved
@@ -359,7 +362,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
   };
 }
 
-async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: { statements?: number }): Promise<SyncResult> {
+async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: { statements?: number; only?: 'statements' }): Promise<SyncResult> {
   const runStart = Date.now();
   const ref = boxRef(phone, box);
   const main = links().doc(phone);
@@ -490,13 +493,14 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
     // Time kept for bills and statements: 25 s, or 40% of a shorter check
     const alertsUntil = deadline - Math.min(STATEMENT_TIME, (deadline - Date.now()) * 0.4);
 
+    let backfillUntil: number | null = link.backfillUntil ? Number(link.backfillUntil) : null;
+    if (!opts.only) {
     // 1. New since the last check, oldest first.
     const fresh = await list(bankQuery(senders, { after: Number(link.syncedThrough) / 1000 - OVERLAP_SEC }), 1000);
     const forward = await read(fresh.ids.reverse(), { max: budget - STATEMENT_RESERVE, until: alertsUntil });
     patch.syncedThrough = forward.all && fresh.complete ? runStart : Math.max(Number(link.syncedThrough), ...forward.dates);
 
     // 2. History, newest first.
-    let backfillUntil: number | null = link.backfillUntil ? Number(link.backfillUntil) : null;
     // Older alerts never use the room kept for bills and statements, or they'd wait until the whole history is read
     if (backfillUntil && budget > STATEMENT_RESERVE && !throttled && Date.now() < alertsUntil) {
       const old = await list(bankQuery(senders, { after: Number(link.backfillFrom) / 1000, before: backfillUntil / 1000 }), budget - STATEMENT_RESERVE);
@@ -506,9 +510,10 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       else if (back.dates.length) backfillUntil = Math.min(...back.dates) + 1000;
     }
     patch.backfillUntil = backfillUntil;
+    }
 
     // 3. Card bills and statements the alert search didn't bring in (last ~3 months, a few per check).
-    if (budget > 0 && !throttled && Date.now() < deadline) {
+    if (!opts.only && budget > 0 && !throttled && Date.now() < deadline) {
       const seen = new Set<string>([...(link.billMsgIds || []), ...readIds]);
       const found = await list(billQuery(statementSenders, statementAfter), 30);
       const todo = found.ids.filter((id) => !seen.has(id)).slice(0, Math.min(5, budget));
@@ -523,7 +528,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
     }
 
     // 3b. Mutual fund confirmations (last 30 days, a few per check): only the fund and numbers become a holding
-    if (budget > 0 && !throttled && Date.now() < deadline - 5_000) {
+    if (!opts.only && budget > 0 && !throttled && Date.now() < deadline - 5_000) {
       const seenInv = new Set<string>(link.investMsgIds || []);
       const foundInv = await list(investQuery((Date.now() - 30 * DAY_MS) / 1000), 30);
       const todoInv = foundInv.ids.filter((id) => !seenInv.has(id)).slice(0, Math.min(5, budget));
@@ -682,9 +687,8 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           }
           billIds.add(id);
           if (res.status === 'ok') {
-            const r = await importStatementRows(phone, res.rows, { bankId: bank.id, bankName: bank.name, at, creditCard, last4, deadline: deadline - 3_000 });
+            const r = await importStatementRows(phone, res.rows, { bankId: bank.id, bankName: bank.name, at, creditCard, last4 });
             added += r.added;
-            if (!r.complete) break; // out of time: this statement continues next check
             status[slot] = { state: 'ok', at, msgId: id, foundAt: Date.now(), locked, added: r.added, rows: r.rows, from: r.from || '', to: r.to || '', checked: r.checked, extras: r.extras };
             await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'ok', from: r.from || null, to: r.to || null, rows: r.rows, added: r.added, at, ...billFields });
             done.add(id);
@@ -716,6 +720,8 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       if (kindOf.size && index.some((x) => kindOf.has(x.id) && kindOf.get(x.id) !== x.kind)) {
         patch.statementIndex = index.map((x) => (kindOf.has(x.id) ? { ...x, kind: kindOf.get(x.id)! } : x));
       }
+      // Counts only: how far this check got
+      if (todo.length) console.info(`Statements: ${todo.length} to open, ${todo.filter((id) => done.has(id)).length} finished, ${todo.filter((id) => tried[id]).length} locked, ${Object.keys(errors).length} with errors, ${Math.round((deadline - Date.now()) / 1000)} s left`);
       patch.statementTried = tried;
       patch.statementErrors = errors;
       if (guessed) patch.statementGeneratorLast = { used: true, triedCount: guesses, result: guessed, at: Date.now() };

@@ -166,3 +166,31 @@ test('details saved while Gmail is already being checked are used as soon as tha
   await readInBackground(PHONE, Date.now());
   assert.ok((await state()).statementMsgIds.includes('s1'), 'read in the same request');
 });
+
+test('a long statement is saved in one go, only once, and leaves out what alerts already recorded', async () => {
+  const { importStatementRows } = jiti(path.join(__dirname, '../../lib/statementAuto.ts'));
+  const P = '919800000403';
+  const day = (i) => `2026-${String(10 + Math.floor(i / 150)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`;
+  const rows = Array.from({ length: 400 }, (_, i) => ({ date: day(i), description: `UPI/SHOP ${i}/x`, amount: 100 + i, type: 'expense', ref: null, balance: null }));
+  const item = (x) => db.collection('planner_items').add({ ownerId: P, type: 'expense', title: 'x', source: 'sms', ref: null, ...x });
+  await item({ amount: 103, date: '2026-10-05' }); // the SMS for row 3, a day later
+  await item({ type: 'deleted', deletedType: 'expense', amount: 104, date: day(4) }); // deleted in the app: stays deleted
+  await item({ amount: 20, split: { total: 105 }, date: day(5) }); // split with friends
+  await item({ amount: 106, date: day(6), source: 'manual' }); // typed by hand: not an automatic duplicate
+  const opts = { bankId: 'icici', bankName: 'ICICI Bank', at: Date.now(), creditCard: false, last4: '0733' };
+  const t = Date.now();
+  assert.equal((await importStatementRows(P, rows, opts)).added, 397);
+  assert.ok(Date.now() - t < 8000, `took ${Date.now() - t} ms`);
+  assert.equal((await importStatementRows(P, rows, opts)).added, 0, 'read again: nothing new');
+});
+
+test('asking for statements reads them even with a long history of alerts still to go', async () => {
+  const { readInBackground } = jiti(path.join(__dirname, '../../lib/statementReader.ts'));
+  await link().update({ statementMsgIds: [], statementBillIds6: [], syncingSince: null, backfillUntil: Date.now() - 86400000, backfillFrom: Date.now() - 90 * 86400000 });
+  const before = await state();
+  // 25 seconds left of the minute, as after a slow search
+  await readInBackground(PHONE, Date.now() - 30000);
+  const d = await state();
+  assert.ok(d.statementMsgIds.includes('s1'));
+  assert.deepEqual([d.backfillUntil, d.syncedThrough], [before.backfillUntil, before.syncedThrough], 'the alerts keep their place');
+});

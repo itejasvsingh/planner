@@ -216,3 +216,5 @@
   year taken from the statement, "450.00 D", "51.00(Dr)", "+ C 8,450.00", newest-first, and months with no transactions (`empty`, shown as "No transactions"). Layouts are in `tests/statement-layouts.test.cjs` (made up): add one there
   when a bank can't be read, then bump `READER_VERSION` (`lib/gmail.ts`) so statements that failed are opened again. The log line "Statement not readable: bank=… kind=… reason=…" says which (never statement content).
 - The Gmail sync workflow asks for every 15 minutes, but GitHub really runs it every 4 to 7 hours. Anything a person is waiting for must run from their own request (`readInBackground` waits for a check already running).
+- Statements someone asks for (`readInBackground`) use `syncGmail(…, { only: 'statements' })`: alerts are skipped, or their history would take the whole minute. `recordStatement` (`lib/recordTransaction.ts`) saves a statement's rows in bulk by the
+  same rules as `recordTransaction` (`samePayment`, `withRules`, `itemOf` are shared: change them there). The log says "Statements: N to open, …" after each check.

@@ -7,7 +7,7 @@ import { syncGmail } from './gmail';
 export async function readInBackground(phone: string, started: number) {
   try {
     for (;;) {
-      const r = await syncGmail(phone, started + 55_000, { statements: 8 });
+      const r = await syncGmail(phone, started + 55_000, { statements: 30, only: 'statements' });
       if (!r.busy || Date.now() - started > 35_000) return;
       await new Promise((done) => setTimeout(done, 4_000));
     }
