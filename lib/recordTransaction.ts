@@ -53,6 +53,12 @@ async function recordedElsewhere(phone: string, tx: Recorded, date: string, sour
   return false;
 }
 
+/** The document an automatic transaction is saved under (also how the message log finds it). */
+export function transactionDocId(phone: string, tx: Pick<ParsedTransaction, 'ref'>, dedupText: string) {
+  const dedupKey = tx.ref ? `ref_${tx.ref}` : `txt_${sha256(dedupText.replace(/\s+/g, ' ').toLowerCase()).slice(0, 24)}`;
+  return `auto_${sha256(`${phone}_${dedupKey}`).slice(0, 28)}`;
+}
+
 /**
  * Saves an automatically detected transaction once. The same payment can arrive as an SMS, an alert email
  * (Gmail script or connected Gmail), on a statement, and again on a retry, so:
@@ -73,9 +79,8 @@ export async function recordTransaction(
   opts: { source: Channel; dedupText: string; date: string; time?: string | null; card?: { last4: string } | null; account?: string | null; /** The bank an account alert came from, so an account with no quoted balance can still be listed by name. */ bank?: { id: string; name: string } | null; docId?: string; text?: string; rules?: { merchants: Record<string, string>; transfers: Record<string, string> } },
 ): Promise<'added' | 'duplicate'> {
   let tx: Recorded = parsed;
-  const dedupKey = tx.ref ? `ref_${tx.ref}` : `txt_${sha256(opts.dedupText.replace(/\s+/g, ' ').toLowerCase()).slice(0, 24)}`;
   // `docId`: statement rows use the ids manual statement import gives them, so the two never double up
-  const ref = db.collection('planner_items').doc(opts.docId || `auto_${sha256(`${phone}_${dedupKey}`).slice(0, 28)}`);
+  const ref = db.collection('planner_items').doc(opts.docId || transactionDocId(phone, tx, opts.dedupText));
 
   // Your rules first: money to family or your own accounts is a transfer, and your category beats the guess
   const rules = opts.rules || (await allMerchantRules(phone));

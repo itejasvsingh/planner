@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db } from '../../../../lib/firebase';
 import { consumeRateLimit } from '../../../../lib/rateLimit';
-import { parseTransactionSms, guessCategory, type ParsedTransaction } from '../../../../lib/smsParse';
-import { alertWindow, parseBankEmail } from '../../../../lib/emailAlert';
+import { parseTransactionSms, readTransactionSms, isAd, guessCategory, type ParsedTransaction } from '../../../../lib/smsParse';
+import { alertWindow, isAdEmail, parseBankEmail, readBankEmail } from '../../../../lib/emailAlert';
 import { accountLast4, availableBalance, bankFromText, creditCardOf } from '../../../../lib/accountParse';
 import { saveUnparsed } from '../../../../lib/unparsed';
 import { looksLikeTransaction } from '../../../../lib/unparsedText';
 import { saveBalance } from '../../../../lib/moneyAccounts';
-import { istParts, recordTransaction } from '../../../../lib/recordTransaction';
+import { logMessage } from '../../../../lib/messageLog';
+import { istParts, recordTransaction, transactionDocId } from '../../../../lib/recordTransaction';
 import { parseInvestment } from '../../../../lib/investParse';
 import { recordInvestment } from '../../../../lib/investTrack';
 
@@ -108,6 +109,16 @@ export async function POST(req: Request) {
   }
 
   let tx = source === 'email' ? parseBankEmail(raw) : text ? parseTransactionSms(text) : null;
+  // Marketing that mentions money is never recorded, nor sent to the AI fallback. If it would have counted, it's
+  // listed in the message log, where the person can say it was a payment after all.
+  if (!tx && text && (source === 'email' ? isAdEmail(raw) : isAd(text))) {
+    const wouldBe = source === 'email' ? readBankEmail(raw) : readTransactionSms(text);
+    if (wouldBe && body.dryRun !== true) {
+      const at = typeof body.date === 'string' && sentDate(body.date) ? new Date(body.date).getTime() : Date.now();
+      await logMessage(phone, { key: text, source, outcome: 'ad', at, tx: wouldBe, itemId: transactionDocId(phone, wouldBe, text), bank: bankFromText(text), text: source === 'sms' ? text : undefined }).catch(() => {});
+    }
+    return NextResponse.json({ status: 'ignored', message: 'Looks like an ad, not a payment' });
+  }
   // Emails never go to the AI fallback (see /privacy); only SMS text does.
   if (!tx && text && source === 'sms' && /(?:rs\.?|inr|₹)[.:]?\s*[\d,]/i.test(text) && /debit|credit|spent|paid|sent|received/i.test(text)) {
     tx = await parseWithGemini(text);
@@ -144,6 +155,7 @@ export async function POST(req: Request) {
   if (bal && bank) await saveBalance(phone, { bankId: bank.id, bankName: bank.name, last4: bal.last4, balance: bal.balance, at: arrivedMs }).catch(() => {});
   const outcome = await recordTransaction(phone, tx, { source, dedupText: text, date, time: istParts(arrivedMs).time, card: creditCardOf(text), account: accountLast4(text), bank: bankFromText(text), text });
   const created = outcome === 'added';
+  await logMessage(phone, { key: text, source, outcome, at: arrivedMs, tx, itemId: transactionDocId(phone, tx, text), bank: bankFromText(text) }).catch(() => {});
 
   const label = `₹${tx.amount.toLocaleString('en-IN')} ${tx.type === 'expense' ? 'to' : 'from'} ${tx.merchant}`;
   return created

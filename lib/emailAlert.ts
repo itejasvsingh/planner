@@ -1,4 +1,4 @@
-import { cleanMerchant, guessCategory, parseDate, parseTime, parseTransactionSms, type ParsedTransaction } from './smsParse';
+import { cleanMerchant, guessCategory, parseDate, parseTime, isAd, readTransactionSms, type ParsedTransaction } from './smsParse';
 
 /**
  * Reads bank and card alert emails from any bank. They state the transaction in a sentence ("₹20 debited
@@ -112,9 +112,23 @@ const GENERIC_NAME = /^(?:card \/ upi payment|money received)$/i;
  * labelled rows fill in what it couldn't (payee, reference, date) or stand in when the email has no sentence.
  */
 export function parseBankEmail(text: string): ParsedTransaction | null {
+  return isAdEmail(text) ? null : readBankEmail(text);
+}
+
+/**
+ * Marketing from a bank or card sender. Only the subject and the transaction sentence are judged (alerts often
+ * carry an offer in the footer), and an email with a bank reference in its rows is never an ad.
+ */
+export function isAdEmail(text: string): boolean {
+  const subject = (text.split('\n')[0] || '').trim();
+  return isAd(`${subject}${/[.!?]$/.test(subject) ? '' : '.'} ${alertWindow(text) || ''}`) && !alertFields(text).ref;
+}
+
+/** Without the ad check: what an ad would have been recorded as, for the message log. */
+export function readBankEmail(text: string): ParsedTransaction | null {
   const subject = text.split('\n')[0] || '';
   const window = alertWindow(text);
-  const fromSentence = window ? parseTransactionSms(window) : null;
+  const fromSentence = window ? readTransactionSms(window) : null;
   const fields = alertFields(text);
 
   let type = fromSentence?.type ?? null;

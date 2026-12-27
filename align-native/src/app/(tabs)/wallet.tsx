@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CreditCard } from 'lucide-react-native';
+import { ChevronRight, CreditCard, MessagesSquare } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -26,6 +26,7 @@ import NeedsAttention from '@/components/finance/NeedsAttention';
 import WalletSummary from '@/components/finance/WalletSummary';
 import StatementsCard from '@/components/finance/StatementsCard';
 import UnreadMessages from '@/components/finance/UnreadMessages';
+import MessageLog from '@/components/finance/MessageLog';
 import CardSheet from '@/components/finance/CardSheet';
 import type { CardSummary } from '@/lib/gmail-connect';
 
@@ -161,7 +162,7 @@ export default function WalletScreen() {
             onOpenStatements={() => openTab('statements')}
           />
           <View style={{ height: 16 }} />
-          <SegmentedControl tabs={['Cards', 'Accounts', 'Statements']} activeTab={tab} onTabChange={(next) => openTab(next as 'cards' | 'accounts' | 'statements')} />
+          <SegmentedControl tabs={['Cards', 'Accounts', 'Statements']} activeTab={{ cards: 'Cards', accounts: 'Accounts', statements: 'Statements' }[tab]} onTabChange={(next) => openTab(next.toLowerCase() as 'cards' | 'accounts' | 'statements')} />
           {tab === 'cards' && (
             <View>
               {adjusted?.cards.length === 0 ? (
@@ -245,14 +246,24 @@ export default function WalletScreen() {
                 <StatementsCard section="list" items={items} cards={cardData?.cards || []} checks={(cardData?.checks || []) as any} onCardsChanged={() => void refreshCards(phone)} />
               ) : (
                 <View style={styles.empty}>
-                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No statements yet.</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Connect Gmail" onPress={() => router.push('/settings/gmail')} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill }]}>
-                    <Text style={{ color: c.accentFill, fontWeight: '700', fontSize: 14 }}>Connect Gmail</Text>
+                  <Text style={{ color: c.textSecondary, fontSize: 13, textAlign: 'center' }}>No statements yet. Align reads the ones your banks email to your connected Gmail.</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Statement settings" onPress={() => router.push('/settings/gmail')} hitSlop={6} style={[styles.outlineButton, { borderColor: c.accentFill }]}>
+                    <Text style={{ color: c.accentFill, fontWeight: '700', fontSize: 14 }}>Statement settings</Text>
                   </Pressable>
                 </View>
               )
             )
           )}
+          <Pressable accessibilityRole="button" accessibilityLabel="Open the SMS and Gmail log" onPress={() => setMessagesOpen(true)} style={[styles.logRow, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+            <MessagesSquare color={c.accent} size={20} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.tabRowTitle, { color: c.text }]}>SMS & Gmail log</Text>
+              <Text style={[styles.tabRowSub, { color: unreadCount > 0 ? c.warning : c.textTertiary }]}>
+                {unreadCount > 0 ? `${unreadCount} couldn’t be read` : 'What was counted, and ads that were skipped'}
+              </Text>
+            </View>
+            <ChevronRight color={c.textTertiary} size={18} />
+          </Pressable>
         </View>
       </ScrollView>
 
@@ -265,8 +276,8 @@ export default function WalletScreen() {
             <Pressable accessibilityRole="menuitem" onPress={() => { setMenuOpen(false); router.push('/settings/gmail'); }} hitSlop={6} style={styles.menuItem}>
               <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>Gmail, banks & statement passwords</Text>
             </Pressable>
-            <Pressable accessibilityRole="menuitem" accessibilityLabel={`Messages${unreadCount > 0 ? ', ' + unreadCount + ' unread' : ''}`} onPress={() => { setMenuOpen(false); setMessagesOpen(true); }} hitSlop={6} style={styles.menuItem}>
-              <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>Messages</Text>
+            <Pressable accessibilityRole="menuitem" accessibilityLabel={`SMS and Gmail log${unreadCount > 0 ? `, ${unreadCount} couldn’t be read` : ''}`} onPress={() => { setMenuOpen(false); setMessagesOpen(true); }} hitSlop={6} style={styles.menuItem}>
+              <Text style={{ color: c.text, fontWeight: '600', fontSize: 15 }}>SMS & Gmail log</Text>
               {unreadCount > 0 && <Text style={{ color: c.accent, fontWeight: '800', fontSize: 12 }}>{unreadCount}</Text>}
             </Pressable>
           </View>
@@ -275,13 +286,15 @@ export default function WalletScreen() {
 
       <Modal visible={messagesOpen} onRequestClose={() => setMessagesOpen(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.background }}>
-          <View style={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 40, maxWidth: 720, alignSelf: 'center', width: '100%' }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close messages" onPress={() => setMessagesOpen(false)} hitSlop={6} style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 40, maxWidth: 720, alignSelf: 'center', width: '100%' }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close the log" onPress={() => setMessagesOpen(false)} hitSlop={6} style={{ alignSelf: 'flex-start', marginBottom: 12 }}>
               <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>Close</Text>
             </Pressable>
-            <Text style={[Type.title, { color: c.text }]}>Messages</Text>
+            <Text style={[Type.title, { color: c.text }]}>SMS & Gmail log</Text>
+            <Text style={{ color: c.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 4 }}>What Align read in the last 30 days. Tap one to correct it.</Text>
             <UnreadMessages />
-          </View>
+            <MessageLog items={items} onRemove={deleteItem} />
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
@@ -341,6 +354,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
   },
+  logRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: Radius.lg, padding: 14, marginTop: 24 },
   tabRowInner: { flex: 1 },
   tabRowTitle: { fontSize: 15, fontWeight: '700' },
   tabRowSub: { fontSize: 12, marginTop: 2 },

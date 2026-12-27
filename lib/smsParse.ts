@@ -31,9 +31,34 @@ const NOT_A_TRANSACTION = [
   /\bhas requested\b/i,
   /\bpayment reminder\b/i,
   /\b(?:failed|declined|unsuccessful|reversed)\b/i,
-  /\bpre-?approved\b/i,
-  /\boffer\b/i,
 ];
+
+// ---------------------------------------------------------------- ads
+
+// Marketing wording. On its own it proves nothing: real alerts often end with an offer (see `completedPayment`).
+const AD = /\b(?:offers?|cashback|rewards?|vouchers?|coupons?|discounts?|\d+\s*% off|congrat\w*|lucky|win|won|jackpot|pre-?approved|eligible|apply now|avail(?!\w|\.?\s*(?:bal|lmt|limit|credit))|(?:shop|buy|order|pay|recharge) now|click|claim|hurry|limited (?:time|period)|exclusive|(?:instant|personal) loan|loan (?:of|up ?to)|t&c|convert\b.{0,80}\bemi|get (?:flat |up ?to |extra )?(?:rs|inr|₹)|(?:purchases?|spends?|orders?|transactions?|payments?) (?:above|over|worth))/i;
+// The same words a real alert uses, but about money that hasn't moved
+const NOT_YET = /\b(?:get|gets|earn|win|when you|if you (?:pay|spend|shop|use|recharge)|on your next|(?:can|could|may|will|shall|to) be|in (?:just )?\d+ ?(?:min|sec|hour|hr)\w*)\b/i;
+const MONEY = String.raw`(?:rs\.?|inr|₹)[.:]?\s*[\d,]+(?:\.\d{1,2})?`;
+const MOVED = String.raw`(?:debited|credited|spent|sent|withdrawn|deducted|paid|received|deposited|charged|transferred|refunded)`;
+const MONEY_MOVED = new RegExp(String.raw`${MONEY}\s+(?:[a-z]+\s+){0,3}?${MOVED}\b|\b${MOVED}\s+(?:(?:by|with|for|of)\s+)?(?:${MONEY}|[\d,]+\.\d{2})|\bus(?:ed|ing)\b[^.]{0,60}\bfor\b[^.]{0,20}${MONEY}`, 'i');
+// Names the account or card by its last digits, or a payment address
+const ACCOUNT_NAMED = /(?:[x*•]+\s*-?|\b(?:ending|a\/c|ac|account)\s*(?:no\.?|number|in|with|:)?\s*)\d{3,4}\b|\bvpa\b/i;
+// Wallet and UPI app receipts that name no account: "Paid Rs.200 to SHOP"
+const RECEIPT = new RegExp(String.raw`^\W*(?:sent|paid|received)\s+${MONEY}\s+(?:to|from)\b`, 'i');
+
+/** The message states that money moved, and on which account or under which reference. */
+function completedPayment(t: string): boolean {
+  if (RECEIPT.test(t)) return true;
+  const moved = t.split(/(?<=[.!?])\s+(?=[A-Z])/).some((s) => MONEY_MOVED.test(s) && !NOT_YET.test(s));
+  return moved && (ACCOUNT_NAMED.test(t) || !!parseRef(t));
+}
+
+/** Marketing that mentions money ("Rs 500 cashback on your next purchase"), not a payment that happened. */
+export function isAd(text: string): boolean {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return AD.test(t) && !completedPayment(t);
+}
 
 const DEBIT = /\b(?:debited|spent|paid|sent|withdrawn|deducted|purchase|txn of|charged|dr\b|debit(?:ed)? (?:by|for|with)|thank you for using|(?:has been )?used for a? ?transaction)/i;
 const CREDIT = /\b(?:credited|received|deposited|refund(?:ed)?|cashback|cr\b)/i;
@@ -170,6 +195,11 @@ export function guessCategory(text: string, type: 'expense' | 'income'): string 
 }
 
 export function parseTransactionSms(text: string): ParsedTransaction | null {
+  return isAd(text) ? null : readTransactionSms(text);
+}
+
+/** Without the ad check: what an ad would have been recorded as, for the message log. */
+export function readTransactionSms(text: string): ParsedTransaction | null {
   const t = text.replace(/\s+/g, ' ').trim();
   if (!t || NOT_A_TRANSACTION.some((re) => re.test(t))) return null;
 

@@ -7,13 +7,14 @@ import { isLockedPdf, readStatement } from './statementFile';
 import { breakdownFromText, kindFromPdf } from './statementParse';
 import { importStatementRows, passwordVersion, statementKind, statementMonthsOf, statementSince, statementSlot, type StatementPassword, type StatementState } from './statementAuto';
 import { buildStatementPasswordCandidates, type StatementPasswordHints } from './statementPasswordCandidates';
-import { isCardPaymentReceived, parseBankEmail, parseCardBill } from './emailAlert';
+import { isAdEmail, isCardPaymentReceived, parseBankEmail, parseCardBill, readBankEmail } from './emailAlert';
 import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBills';
 import { investQuery, parseInvestment } from './investParse';
 import { recordInvestment } from './investTrack';
 import { accountLast4, availableBalance, cardPaymentAmount, creditCardOf } from './accountParse';
 import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord } from './moneyAccounts';
-import { istParts, recordTransaction } from './recordTransaction';
+import { logMessage } from './messageLog';
+import { istParts, recordTransaction, transactionDocId } from './recordTransaction';
 import { saveUnparsed } from './unparsed';
 import { looksLikeTransaction } from './unparsedText';
 
@@ -360,6 +361,12 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
         const tx = parseBankEmail(text);
         if (!tx) {
           const wasBill = await takeBill(text, from, at);
+          // Marketing that would have been counted: listed in the message log (name and amount only, never its text)
+          if (!wasBill && isAdEmail(text)) {
+            const wouldBe = readBankEmail(text);
+            if (wouldBe) await logMessage(phone, { key: `gmail:${id}`, source: 'gmail', outcome: 'ad', at, tx: wouldBe, itemId: transactionDocId(phone, wouldBe, `gmail:${id}`), bank }).catch(() => {});
+            return;
+          }
           // A bank email that reads like a payment but wasn't understood: listed (bank and day only, never its text)
           if (!wasBill && bank && looksLikeTransaction(text)) await saveUnparsed(phone, { source: 'email', bank: bank.name, at }).catch(() => {});
           return;
@@ -367,6 +374,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
         const arrived = istParts(at);
         const outcome = await recordTransaction(phone, tx, { source: 'gmail', dedupText: `gmail:${id}`, date: tx.date || arrived.date, time: arrived.time, card: creditCardOf(text), account: accountLast4(text), bank: bankForSender(from) ? { id: bankForSender(from)!.id, name: bankForSender(from)!.name } : null, text });
         if (outcome === 'added') added++;
+        await logMessage(phone, { key: `gmail:${id}`, source: 'gmail', outcome, at, tx, itemId: transactionDocId(phone, tx, `gmail:${id}`), bank }).catch(() => {});
       });
       budget -= result.done;
       checked += result.done;

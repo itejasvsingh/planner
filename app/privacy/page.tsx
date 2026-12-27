@@ -46,6 +46,7 @@ export default function PrivacyPage() {
           <li><b>Bank emails</b>, only if you connect Gmail or install Align&apos;s Gmail script: see the Gmail section below.</li>
           <li><b>Notification subscription</b>, if you turn on push notifications: an address your phone&apos;s notification service gives Align for this device, used only to send you card-due and task reminders.</li>
           <li><b>Messages Align couldn&apos;t read</b>: a bank SMS that looks like a payment but isn&apos;t understood is kept for 30 days with long numbers hidden (for emails, only the bank and day), so you can add it by hand. You can dismiss them, and they are removed after 30 days.</li>
+          <li><b>SMS and Gmail log</b>: for 30 days, a list of the messages Align took a payment from or skipped as an ad, with the amount, name, bank and time, so you can check and correct it. For a skipped SMS ad, a short snippet with long numbers hidden is kept too; an email&apos;s text never is.</li>
           <li><b>Statement files</b> you upload are read to find transactions and are not stored. Only the transactions you choose to import are saved.</li>
         </ul>
       </Section>

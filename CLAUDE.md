@@ -183,3 +183,7 @@
   share sheet in the app): no shared accounts exist, so family can't edit it live.
 - Agenda shows the open Buy later items in a card at the bottom (`components/BuyCard.tsx`: items to remember today first, up to four, tick one off in place, tap the title to open the whole list).
 - Start page (`components/AppLoading.tsx`): gentle pulsing mark, a line saying what it waits for, and after 8 s a "Try again" button; `phone-context` stops waiting on Firebase after 10 s (token read after 6 s). First launch is a swipeable pager in `app/welcome.tsx` (4 slides, last one Get Started; `/onboarding` redirects to it).
+- Ads and the SMS & Gmail log: `isAd` in `lib/smsParse.ts` (rules only) skips marketing wording unless the message says money moved and names an account, card or reference
+  (real alerts often end with an offer); emails go through `isAdEmail` in `lib/emailAlert.ts`; a skipped ad never reaches the AI fallback. `lib/messageLog.ts` keeps 30 days of what each SMS/Gmail
+  money message became (`added`, `duplicate`, `ad`) in server-only `money_accounts/<phone>/message_log` (`GET/POST /api/money/messages`): amount, name, bank, time; a masked snippet only for an SMS ad,
+  never email text. Wallet → "SMS & Gmail log" (`components/finance/MessageLog.tsx`) corrects both ways: remove a counted one, or add a skipped one.

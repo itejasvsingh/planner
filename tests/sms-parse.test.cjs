@@ -54,3 +54,36 @@ test('"Rs:500" (a colon after the currency) is an amount', () => {
   const got = parseTransactionSms('A/c XX1234 debited Rs:500.00 on 05-10-26 to VPA shop@ybl. Avl Bal Rs:4,500.25');
   assert.deepEqual([got.type, got.amount, got.date], ['expense', 500, '2026-10-05']);
 });
+
+// Marketing that names an amount and a payment word, which used to be recorded as spending or income
+const ads = [
+  'Get Rs 500 cashback when you pay with your HDFC Bank Card XX1234. T&C apply.',
+  'Rs 5,00,000 can be credited to your A/c XX1234 in 10 minutes. Apply now: hdfc.bank/loan',
+  'Congratulations! Rs 1,000 reward credited to your wallet. Click to claim now.',
+  'Shop for Rs 2,999 and get a voucher worth Rs 500. Discount on every purchase!',
+  'Pre-approved personal loan of Rs 3,00,000 credited instantly. Click here to apply.',
+  'Convert your purchase of Rs 12,000 on Card XX1234 into easy EMI. SMS EMI to 5676712.',
+  'Earn 5% cashback on purchases above Rs 2,000 paid with your Axis Bank Credit Card.',
+  'You are eligible for Rs 50,000 credit limit increase. Avail today, received by 2 lakh customers.',
+  'Rs 200 cashback received by users daily! Recharge now with Rs 299.',
+];
+for (const ad of ads) test(`skips the ad: ${ad.slice(0, 45)}`, () => {
+  assert.equal(parseTransactionSms(ad), null);
+  assert.equal(mod.exports.isAd(ad), true);
+});
+
+// Real alerts that carry marketing words must still be counted
+const realWithPromo = [
+  ['Rs 1,200.00 spent on HDFC Bank Card x1234 at MYNTRA on 05-10-26. Convert to EMI: hdfc.bank/emi', 'expense', 1200],
+  ['INR 499.00 debited from A/c XX1234 to VPA shop@ybl Ref 627574346774. Special offer: apply now for a loan.', 'expense', 499],
+  ['Cashback of Rs 25.00 credited to your A/c XX1234 on 05-10-26. UPI Ref 627574346775', 'income', 25],
+  ['Rs 25 cashback credited to your a/c XX1234 on 05-10-26.', 'income', 25],
+  ['Paid Rs.200 to Sharma Stores from Paytm Balance. Click to view your rewards.', 'expense', 200],
+  ['Rs.350.00 paid to FLIPKART from A/c XX1234. Reward points will be credited in 3 days.', 'expense', 350],
+  ['Thank you for using your SBI Card ending 4321 for Rs 1,180.00 at IRCTC. Win exciting rewards!', 'expense', 1180],
+];
+for (const [text, type, amount] of realWithPromo) test(`still counts: ${text.slice(0, 45)}`, () => {
+  const got = parseTransactionSms(text);
+  assert.ok(got, 'should parse');
+  assert.deepEqual([got.type, got.amount], [type, amount]);
+});

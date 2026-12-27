@@ -45,3 +45,23 @@ export async function unreadMessages(): Promise<UnreadMessage[]> {
 export async function dismissUnread(id: string): Promise<void> {
   await authed('/api/money/unparsed', { method: 'POST', body: JSON.stringify({ dismiss: id }) });
 }
+
+export type LoggedMessage = {
+  id: string; source: 'sms' | 'email' | 'gmail'; outcome: 'added' | 'duplicate' | 'ad'; at: number; bank: string | null;
+  type: 'expense' | 'income'; amount: number; merchant: string; preview: string | null; itemId: string;
+};
+
+/** What Align made of each SMS and Gmail money message in the last 30 days. Throws when it can't be loaded. */
+export async function messageLog(): Promise<LoggedMessage[]> {
+  const res = await authed('/api/money/messages');
+  if (!res.ok) throw new Error(`Couldn’t load the log (${res.status}).`);
+  return ((await res.json())?.items || []) as LoggedMessage[];
+}
+
+/** A message skipped as an ad was a payment: record it. */
+export async function addSkippedMessage(id: string): Promise<'added' | 'duplicate'> {
+  const res = await authed('/api/money/messages', { method: 'POST', body: JSON.stringify({ add: id }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error || `Something went wrong (${res.status}).`);
+  return body.outcome;
+}

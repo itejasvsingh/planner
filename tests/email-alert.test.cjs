@@ -225,3 +225,11 @@ test('bill wording from other banks in the email or statement text', () => {
   const rbl = parseCardBill('RBL Bank credit card statement. Total Amt. Due Rs. 3,000.00 Min. Amt. Due Rs. 150.00 Pay by 12 Nov 2026');
   assert.deepEqual([rbl.totalDue, rbl.minDue, rbl.dueDate], [3000, 150, '2026-11-12']);
 });
+
+test('a marketing email from a bank is not a transaction; an alert with an offer in its footer is', () => {
+  const ad = 'Rewards on your card this Diwali!\nDear Customer,\nCustomers have received Rs 2,000 on every purchase. Shop now.\nTo know more, visit us.';
+  assert.equal(parseBankEmail(ad), null);
+  assert.equal(parseBankEmail('Personal loan\nRs 5,00,000 can be credited to your account XX1234. Apply now.'), null);
+  const real = parseBankEmail('Transaction alert\nRs 640.00 has been debited from account **1234 to VPA cafe@ybl CAFE on 01-10-26. Exclusive discount for you, click here.');
+  assert.deepEqual([real.type, real.amount], ['expense', 640]);
+});
