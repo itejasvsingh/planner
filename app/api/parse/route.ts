@@ -119,7 +119,7 @@ export async function POST(req: Request) {
 
         let parsedItems: any[] = [];
 
-        // 1. Ask the AI (Claude or Gemini, see lib/ai.ts); fall back to plain rules below if nobody answers
+        // 1. Ask the AI (Gemini, Claude or NVIDIA, see lib/ai.ts); fall back to plain rules below if nobody answers
         const ai = await generateJson(buildParsePrompt(text, today), j => Array.isArray(j.items) && j.items.length > 0);
         if (ai) {
             parsedItems = ai.json.items;
@@ -216,7 +216,7 @@ export async function POST(req: Request) {
 
         await batch.commit();
 
-        return NextResponse.json({ success: true, items: savedList }, { headers: corsHeaders() });
+        return NextResponse.json({ success: true, items: savedList, ai: !!ai }, { headers: corsHeaders() });
 
     } catch (err: any) {
         console.error('API /api/parse error:', err);

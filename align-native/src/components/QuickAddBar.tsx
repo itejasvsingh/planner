@@ -125,7 +125,9 @@ export default function QuickAddBar() {
         }
       }
 
-      setFeedback(`${result.items.length} ${result.items.length === 1 ? 'item' : 'items'} added to your planner.`);
+      const [first] = result.items;
+      const what = result.items.length > 1 ? `${result.items.length} items` : `“${first.title}”${first.amount ? ` (₹${Number(first.amount).toLocaleString('en-IN')})` : ''}`;
+      setFeedback(result.ai === false ? `The AI didn’t answer, so ${what} was added as typed. Check it and edit if needed.` : `Added ${what}.`);
       setText('');
     } catch (err: any) {
       // fetch rejects with a TypeError on offline, CORS, DNS, or aborted requests.

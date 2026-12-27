@@ -106,6 +106,6 @@ Respond ONLY with a valid, raw JSON object (no markdown, no backticks):
     return NextResponse.json({ error: "Couldn't read a schedule or expense from this image." }, { status: 422, headers: corsHeaders() });
   } catch (err: any) {
     console.error('/api/parse/image error:', err);
-    return NextResponse.json({ error: err?.message || 'Failed to read image' }, { status: 500, headers: corsHeaders() });
+    return NextResponse.json({ error: 'The photo reader isn’t working right now. Add it by typing for now.' }, { status: 500, headers: corsHeaders() });
   }
 }

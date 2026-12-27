@@ -148,11 +148,11 @@
   code + PKCE verifier → custom token `google_<sub>`, then the number is linked with a WhatsApp code as usual.
 - Card bill reminders (`lib/cardBills.ts`) are opt-in: bills are stored server-only; Agenda tasks
   (`kind: 'card_bill'`, never auto-pushed) and WhatsApp summary lines exist only after the user says yes.
-- AI provider (`lib/ai.ts`, `generateJson`): `AI_PROVIDER` = `gemini` (default) or `anthropic` (Claude Haiku 5.5, official SDK, no
-  temperature, effort low); `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`. The chosen provider answers first and the other
-  (when its key exists) backs it up if it fails or gives nothing usable. Only `/api/parse` (quick add) uses it so far; the
-  WhatsApp bot and the SMS route still call Gemini directly. The privacy page names both providers. Emails and Gmail data
-  must never be passed to `generateJson`. Look for "parse answered by <provider>" in the logs.
+- AI provider (`lib/ai.ts`, `generateJson`): `AI_PROVIDER` = `gemini` (default), `anthropic` (Claude Haiku 5.5, official SDK, no temperature, effort low) or `nvidia` (same Nemotron model as the WhatsApp bot);
+  `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `NVIDIA_API_KEY`. The chosen provider answers first, the others (when their keys exist) back it up. `/api/parse` (quick add) may use all three; the SMS route only Gemini and
+  Claude (`only`: bank SMS never go to NVIDIA). `/api/parse` returns `ai: false` when nobody answered and plain rules were used, and the app says so. The WhatsApp bot has its own calls (NVIDIA first, Gemini backup; Groq
+  for voice); `/api/parse/image` is Gemini only. The privacy page names all of them. Emails and Gmail data must never be passed to `generateJson`. Look for "parse answered by <provider>" in the logs (Vercel Hobby
+  keeps about an hour: `vercel logs -e production --since 55m`). The Gemini key in git history is revoked by Google ("API key not valid").
 - Invest tab (`align-native/src/app/(tabs)/invest.tsx`, `lib/portfolio.ts` pure): holdings typed by the user (mutual funds, stocks, FDs, gold,
   PPF/EPF/NPS, crypto, other), each with an `owner` ('me' or a family member's name, no account connection). Stored server-only in
   `money_accounts/<phone>/holdings/<id>` (`lib/holdings.ts`, `GET/POST /api/money/holdings`, max 300; included in export and delete).

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db } from '../../../../lib/firebase';
+import { generateJson } from '../../../../lib/ai';
 import { consumeRateLimit } from '../../../../lib/rateLimit';
 import { parseTransactionSms, readTransactionSms, isAd, guessCategory, type ParsedTransaction } from '../../../../lib/smsParse';
 import { alertWindow, isAdEmail, parseBankEmail, readBankEmail } from '../../../../lib/emailAlert';
@@ -37,19 +37,14 @@ function sentDate(raw: unknown): string | null {
 }
 
 /** Fallback for bank formats the rules don't know. Only called for text that looks like a completed transaction. */
-async function parseWithGemini(text: string): Promise<ParsedTransaction | null> {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
-  if (!apiKey) return null;
+async function parseWithAi(text: string): Promise<ParsedTransaction | null> {
   try {
-    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
-      model: 'gemini-3.6-flash',
-      generationConfig: { responseMimeType: 'application/json', temperature: 0 },
-    });
     const prompt = `Extract the completed bank/UPI/card transaction from this SMS. If it is not a completed debit or credit
 (OTP, reminder, request, offer, failed, scheduled), return {"type":null}.
 Return JSON: {"type":"expense"|"income"|null,"amount":number,"merchant":"short payee/payer name","ref":"reference number or null","date":"YYYY-MM-DD or null"}
 SMS: """${text.slice(0, 600)}"""`;
-    const out = JSON.parse((await model.generateContent(prompt)).response.text() || '{}');
+    const out = (await generateJson(prompt, () => true, ['gemini', 'anthropic']))?.json;
+    if (!out) return null;
     if ((out.type !== 'expense' && out.type !== 'income') || !(Number(out.amount) > 0)) return null;
     const merchant = String(out.merchant || '').slice(0, 40) || (out.type === 'expense' ? 'Card / UPI payment' : 'Money received');
     return {
@@ -62,7 +57,7 @@ SMS: """${text.slice(0, 600)}"""`;
       time: null,
     };
   } catch (e) {
-    console.warn('SMS Gemini fallback failed:', (e as Error).message);
+    console.warn('SMS AI fallback failed:', (e as Error).message);
     return null;
   }
 }
@@ -121,7 +116,7 @@ export async function POST(req: Request) {
   }
   // Emails never go to the AI fallback (see /privacy); only SMS text does.
   if (!tx && text && source === 'sms' && /(?:rs\.?|inr|₹)[.:]?\s*[\d,]/i.test(text) && /debit|credit|spent|paid|sent|received/i.test(text)) {
-    tx = await parseWithGemini(text);
+    tx = await parseWithAi(text);
   }
   if (!tx) {
     // A balance update without a transaction ("Your A/c XX1234 balance is Rs 5,000"): keep just the balance
