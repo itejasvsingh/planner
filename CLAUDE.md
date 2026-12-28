@@ -215,7 +215,8 @@
   balance before ± amount = balance after. Never loosen this: a figure that can't be proved is left out (`missed`, shown in Wallet) or the statement is "couldn't read"; an earlier version saved balances as amounts. Card statements have no balance and are read by
   `readCard`. `HEADINGS`, `wayOf` (banks' codes: WDL TFR, BY TRANSFER, NWD, ACH D…) and `cleanNarration` hold the banks' wording. Layouts are in `tests/statement-layouts.test.cjs` (made up; add one when a bank can't be read) and
   `tests/statement-fuzz.test.cjs` checks that nothing wrong ever comes back. Then bump `READER_VERSION` (`lib/gmail.ts`): every statement is read again; `recordStatement` recognises rows already saved and takes out balances saved as amounts
-  (untouched entries only, copies in `money_accounts/<phone>/removed`). The log line "Statement not readable: bank=… reason=… <outline>" shows the page's form with every name, word and digit hidden (`outline`).
+  (untouched entries only, copies in `money_accounts/<phone>/removed`). The log line "Statement not readable: bank=… reason=… <outline>" shows the page's form with every name, word and digit hidden (`outline`);
+  it's kept on the statement's record too, for Wallet's "Copy why these failed". "Search again" (`retry`) opens the failed ones once more.
 - Statements that are only a picture (`lib/statementOcr.ts`): Tesseract (open source, runs on our own server; data in `@tesseract.js-data/eng`) reads them, about a second a page, at most 12 pages; `proveScanned` settles ₹ misread as 3 by the balance.
   Its files are listed in `outputFileTracingIncludes` (`next.config.ts`): a new route that reads statements must be added there.
 - A check has about a minute: statements left over are counted in `statementsLeft`, and the app asks for more (`{more: true}`) until none are left.

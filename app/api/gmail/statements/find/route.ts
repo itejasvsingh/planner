@@ -23,7 +23,7 @@ export async function POST(req: Request) {
   try {
     const found = await findStatements(user.phone, started + 20_000);
     if (found.status !== 'ok') return NextResponse.json({ status: found.status, accounts: [], cards: [], searched: false, reading: false });
-    after(() => readInBackground(user.phone, started));
+    after(() => readInBackground(user.phone, started, true));
     const link = (await db.collection('gmail_links').doc(user.phone).get()).data() || {};
     return NextResponse.json({ status: 'ok', ...statementGroups(link, !user.phone.startsWith('910')), searched: true, reading: true });
   } catch (e) {

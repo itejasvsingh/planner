@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { BellRing, ChevronDown, ChevronRight, CreditCard, FileText, Landmark } from 'lucide-react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
@@ -63,6 +64,14 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
     [read, items],
   );
   const unreadable = read.filter(r => r.state === 'unreadable' || r.rows === 0);
+  // What to send in when a bank can't be read: which bank and how its page is laid out, nothing that's on it
+  const failed = read.filter(r => r.state === 'unreadable');
+  const [copied, setCopied] = useState(false);
+  const copyReport = async () => {
+    await Clipboard.setStringAsync(failed.map(r => `${r.bankName} (${r.kind}), ${r.reason || 'broken file'}\n${r.outline || 'no layout saved'}`).join('\n\n'));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 3000);
+  };
   const cardFor = (r: StatementRecord) => cards.find(k => k.issuer === r.bankId && (!r.last4 || k.last4 === r.last4) && !k.closed);
 
   const remind = async (card: CardSummary) => {
@@ -226,6 +235,12 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
           </View>
         ))}
       </View>
+      {failed.length > 0 && (
+        <Pressable accessibilityRole="button" onPress={() => void copyReport()} hitSlop={8} style={{ alignSelf: 'center', alignItems: 'center' }}>
+          <Text style={{ color: c.accent, fontWeight: '700', fontSize: 13 }}>{copied ? 'Copied ✓' : 'Copy why these failed'}</Text>
+          <Text style={{ color: c.textTertiary, fontSize: 12 }}>Only the page’s layout; names and numbers are hidden</Text>
+        </Pressable>
+      )}
       {summaries.length > 3 && (
         <Pressable accessibilityRole="button" onPress={() => setOlder(!older)} hitSlop={8} style={{ alignSelf: 'center' }}>
           <Text style={{ color: c.accent, fontWeight: '700', fontSize: 13 }}>{older ? 'Show fewer' : `Show ${summaries.length - 3} older`}</Text>

@@ -234,3 +234,15 @@ test('two banks that print no account number never take each other’s entries',
   assert.deepEqual(all, ['Hill Shop', 'Lamp House']);
   assert.equal((await from('uco', [row('UPI/DR/633700000001/HILL SHOP again', 500, 1500)])).added, 0, 'its own is recognised');
 });
+
+test('"Search again" tries a statement that couldn’t be read once more; an ordinary check doesn’t', async () => {
+  const { readInBackground } = jiti(path.join(__dirname, '../../lib/statementReader.ts'));
+  const rec = db.collection('money_accounts').doc(PHONE).collection('statements').doc('s1');
+  await rec.set({ id: 's1', bankId: 'hdfc', bankName: 'HDFC Bank', kind: 'account', last4: null, state: 'unreadable', reason: 'layout', outline: 'date balance', at: Date.now() });
+  await link().update({ statementMsgIds: ['s1'], statementBillIds6: ['s1'], statementTried: {}, syncingSince: null });
+  await readInBackground(PHONE, Date.now());
+  assert.equal((await rec.get()).data().state, 'unreadable');
+  await readInBackground(PHONE, Date.now(), true);
+  const d = (await rec.get()).data();
+  assert.deepEqual([d.state, d.outline], ['ok', null]);
+});

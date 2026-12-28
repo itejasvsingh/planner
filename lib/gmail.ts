@@ -12,7 +12,7 @@ import { bankForSender, ensureBillTask, markBillsPaid, saveBill } from './cardBi
 import { investQuery, parseInvestment } from './investParse';
 import { recordInvestment } from './investTrack';
 import { accountLast4, availableBalance, cardPaymentAmount, creditCardOf } from './accountParse';
-import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord, openedStatementIds, statementRecords } from './moneyAccounts';
+import { isClosedCard, recordCardPayment, saveBalance, saveStatementRecord, openedStatementIds, statementRecords, unreadStatementIds } from './moneyAccounts';
 import { logMessage } from './messageLog';
 import { istParts, plausibleDate, recordTransaction, transactionDocId } from './recordTransaction';
 import { saveUnparsed } from './unparsed';
@@ -342,10 +342,11 @@ const PARSER_VERSION = 4;
  * Gmail asking to slow down) loses nothing.
  */
 /**
- * `opts.statements`: how many statement PDFs to open this time (2 by default). `opts.only`: nothing but statements, for
+ * `opts.statements`: how many statement PDFs to open this time (2 by default). `opts.retry`: also the ones that
+ * couldn't be read before. `opts.only`: nothing but statements, for
  * someone waiting for theirs: reading alerts first takes most of the time (all of it while the history is being read).
  */
-export async function syncGmail(phone: string, deadline: number, opts: { statements?: number; only?: 'statements' } = {}): Promise<SyncResult> {
+export async function syncGmail(phone: string, deadline: number, opts: { statements?: number; only?: 'statements'; retry?: boolean } = {}): Promise<SyncResult> {
   const link = (await links().doc(phone).get()).data();
   if (!link?.hasSecond) return syncMailbox(phone, 1, deadline, opts);
   // Two mailboxes share the time; the one checked longer ago goes first, so neither is starved
@@ -362,7 +363,7 @@ export async function syncGmail(phone: string, deadline: number, opts: { stateme
   };
 }
 
-async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: { statements?: number; only?: 'statements' }): Promise<SyncResult> {
+async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: { statements?: number; only?: 'statements'; retry?: boolean }): Promise<SyncResult> {
   const runStart = Date.now();
   const ref = boxRef(phone, box);
   const main = links().doc(phone);
@@ -552,6 +553,9 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       if (link.statementReaderVersion !== READER_VERSION) {
         for (const id of await openedStatementIds(phone)) { done.delete(id); billIds.delete(id); }
         patch.statementReaderVersion = READER_VERSION;
+      } else if (opts.retry) {
+        // Asked for by hand: the ones that couldn't be read get another go
+        for (const id of await unreadStatementIds(phone)) { done.delete(id); billIds.delete(id); }
       }
       const readBefore = new Set((await statementRecords(phone, 0, 500)).filter((x) => x.state === 'ok' && x.rows).map((x) => x.id));
       // A statement that hit an error (Gmail or the database hiccuped) is tried three times before it's given up on
@@ -698,7 +702,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
             const r = await importStatementRows(phone, res.rows, { bankId: bank.id, bankName: bank.name, at, creditCard, last4 });
             added += r.added;
             setStatus(slot, { state: 'ok', at, msgId: id, foundAt: Date.now(), locked, added: r.added, rows: r.rows, from: r.from || '', to: r.to || '', checked: r.checked, extras: r.extras });
-            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'ok', from: r.from || null, to: r.to || null, rows: r.rows, added: r.added, reason: null, missed: res.missed || 0, scanned: !!res.scanned, at, ...billFields });
+            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'ok', from: r.from || null, to: r.to || null, rows: r.rows, added: r.added, reason: null, outline: null, missed: res.missed || 0, scanned: !!res.scanned, at, ...billFields });
             done.add(id);
             delete tried[id];
           } else if (res.status === 'password') {
@@ -713,7 +717,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
             // A card's statement read before stays as it was: only account statements could have been read wrong
             if (creditCard && readBefore.has(id)) { done.add(id); continue; }
             setStatus(slot, { state: 'unreadable', at, msgId: id, foundAt: Date.now() });
-            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'unreadable', reason, at, ...billFields });
+            await saveStatementRecord(phone, { id, bankId: bank.id, bankName: bank.name, kind: creditCard ? 'card' : 'account', last4, product, state: 'unreadable', reason, outline: ('outline' in res && res.outline) || null, at, ...billFields });
             done.add(id);
           }
         } catch (e) {

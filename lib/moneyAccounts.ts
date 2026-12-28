@@ -364,7 +364,7 @@ export async function setBankCardsClosed(phone: string, issuer: string, closed: 
 /** One statement Align opened (money_accounts/<phone>/statements/<msgId>, server-only): what it covered, for the Wallet summary. */
 export type StatementRecord = {
   id: string; bankId: string; bankName: string; kind: 'account' | 'card'; last4: string | null; product?: string | null;
-  state: 'ok' | 'unreadable'; /** Why it couldn't be read: a picture, or nothing in it could be proved */ reason?: 'scan' | 'time' | 'layout' | null; /** Rows the balance didn't prove, left out */ missed?: number; /** Read from a picture */ scanned?: boolean; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
+  state: 'ok' | 'unreadable'; /** Why it couldn't be read: a picture, or nothing in it could be proved */ reason?: 'scan' | 'time' | 'layout' | null; /** An unread one's page layout with every name, word and digit hidden, for the person to send in */ outline?: string | null; /** Rows the balance didn't prove, left out */ missed?: number; /** Read from a picture */ scanned?: boolean; from?: string | null; to?: string | null; rows?: number; added?: number; at: number;
   /** Card statements: whether its due date and amount were found, and what they were. */
   billFound?: boolean; bill?: { totalDue: number; minDue: number | null; dueDate: string } | null;
   /** The statement's own summary (previous balance, payments received, purchases, finance charges). */
@@ -378,6 +378,11 @@ export async function saveStatementRecord(phone: string, rec: StatementRecord) {
 /** Every statement opened so far, to read again when the reader improves. */
 export async function openedStatementIds(phone: string): Promise<string[]> {
   return (await root(phone).collection('statements').listDocuments()).map((d) => d.id);
+}
+
+/** The ones that couldn't be read, to try again when the person asks. */
+export async function unreadStatementIds(phone: string): Promise<string[]> {
+  return (await root(phone).collection('statements').where('state', '==', 'unreadable').get()).docs.map((d) => d.id);
 }
 
 /** Statements read since `sinceMs`, newest first (at most 30). */
