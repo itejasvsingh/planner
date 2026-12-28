@@ -229,6 +229,7 @@ export default function StatementsCard({ section, items, cards, checks = [], onC
               <Text style={{ color: r.state === 'ok' ? c.textTertiary : c.expense, fontSize: 12, lineHeight: 17 }}>
                 {r.state === 'ok' ? `No transactions · ${shortDay(new Date(r.at + 19800000).toISOString().slice(0, 10))}`
                   : r.reason === 'scan' ? 'This PDF is a picture that couldn’t be made out. Download the CSV or Excel from your bank and import it.'
+                    : r.reason === 'summary' ? 'This PDF has only a summary, no list of transactions. If money moved, download the full statement from your bank and import it.'
                     : 'Opened, but its amounts couldn’t be checked against the balance, so nothing was added'}
               </Text>
             </View>

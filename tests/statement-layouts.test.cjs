@@ -284,13 +284,28 @@ test('a month with nothing in it is read, not "couldn’t read"', () => {
   assert.equal(same.empty, true);
 });
 
-test('SBI’s emailed statement for a month without transactions has only its overview', () => {
-  const sbi = (into, out) => readRows([...page([
+test('an SBI e-statement with only summaries says that, and claims nothing about the month', () => {
+  const sbi = (one, two, more = []) => readRows([...page([
     [[40, 'Welcome Mr. Some Person'], [400, 'As on 30-11-26']], [[40, 'Balance'], [200, 'Summary Rs.1234.5'], [400, 'Transaction']],
-    [[40, 'TRANSACTION OVERVIEW*']], [[40, 'SAVING ACCOUNT'], [200, 'INR'], [300, into], [380, out], [460, '1,234.50']], [[40, 'Total INR: Rs. 1,234.50']],
-  ]), ...page([[[40, 'As on 30-11-26']], [[40, 'Account Number'], [200, 'Account Status'], [400, 'Current Balance']], [[40, 'XXXXXXX0001'], [200, 'INR'], [300, '1,234.50'], [380, '0.00'], [440, '0.00'], [520, '1,234.50']]], 2)]);
-  assert.deepEqual([sbi('0', '0').rows, sbi('0', '0').empty], [[], true]);
-  assert.equal(sbi('500.00', '0').empty, false, 'money moved: it has to be read, not called empty');
+    [[40, 'TRANSACTION OVERVIEW*']], [[40, 'SAVING ACCOUNT'], [200, 'INR'], [300, one], [380, two], [460, '1,234.50']], [[40, 'Total INR: Rs. 1,234.50']],
+  ]), ...page([[[40, 'As on 30-11-26']], [[40, 'Account Number'], [200, 'Account Status'], [400, 'Current Balance']], [[40, 'XXXXXXX0001'], [200, 'INR'], [300, '1,234.50'], [380, '0.00'], [440, '0.00'], [520, '1,234.50']], ...more], 2)]);
+  for (const [one, two] of [['0', '0'], ['1', '0'], ['500.00', '0']]) {
+    const got = sbi(one, two);
+    assert.deepEqual([got.rows, got.empty, got.bare], [[], false, true], `${one} ${two}`);
+  }
+  // The form that failed, line by line as the log showed it, with its headings and its notes
+  const nav = [[[400, 'As on 30-11-26']], [[40, 'BALANCE']], [[40, 'SUMMARY'], [200, 'Rs.1234.5'], [400, 'TRANSACTION']], [[400, 'DETAILS']]];
+  const form = (extra = []) => readRows([...page([...nav,
+    [[40, 'Never share your debit/credit card number, CVV or PIN with anyone']], [[200, 'Deposit'], [260, 'Lien'], [320, 'Hold'], [460, 'Available Balance']],
+    [[40, 'TRANSACTION OVERVIEW*']], [[40, 'SAVING ACCOUNT'], [200, 'INR'], [260, '1'], [320, '0'], [460, '1,234.50']], [[40, 'Total INR: Rs. 1,234.50']],
+    [[40, '*Every deposit is insured by the credit guarantee body up to a sum of Rs. 5 lakh for the amount held']], [[40, 'November 2026']], [[40, '1800-425-3800 is toll free']]]),
+  ...page([...nav, [[40, 'Your Account Number'], [200, 'Account Status'], [400, 'Current Balance']], [[40, 'Mode of Holding'], [200, 'Lien Amount'], [300, 'MOD** Balance'], [400, 'Available Balance']],
+    [[40, 'XXXXXXX0001'], [150, 'Regular'], [200, 'INR'], [260, '1,234.50'], [320, '0'], [400, '0.00'], [460, '1,234.50']], [[40, '**Multi Option Deposit']]], 2),
+  ...page([...nav, [[40, 'Available Balance'], [460, '1,234.50']], [[40, 'Multi-Option Deposit Balance'], [460, '0.00']], ...extra], 3)]);
+  assert.deepEqual([form().rows, form().empty, form().bare], [[], false, true]);
+  // Any sign of a list, even one that can't be read, is not "only a summary"
+  assert.equal(sbi('1', '0', [[[40, 'Date'], [110, 'Transaction Reference'], [430, 'Credit'], [500, 'Debit'], [580, 'Balance']]]).bare, false);
+  assert.equal(sbi('1', '0', [[[40, '04-11-26'], [110, 'DEP TFR SOMETHING'], [430, '77.00']]]).bare, false);
 });
 
 test('a leaflet sent with the statement isn’t one', () => {

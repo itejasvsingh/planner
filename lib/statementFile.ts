@@ -9,8 +9,8 @@ export type ReadResult =
   | { status: 'password'; incorrect: boolean }
   | {
     status: 'unreadable'; message: string; text?: string;
-    /** 'scan': a picture that couldn't be read; 'time': a picture, not reached yet; 'layout': nothing in it could be proved */
-    reason?: 'scan' | 'time' | 'layout';
+    /** 'scan': a picture that couldn't be read; 'time': a picture, not reached yet; 'layout': nothing in it could be proved; 'summary': no list of transactions, neither in its text nor in its pictures */
+    reason?: 'scan' | 'time' | 'layout' | 'summary';
     /** For the log: how the page is laid out, with every name, word and digit hidden */
     outline?: string;
   };
@@ -68,18 +68,25 @@ export async function readStatement(buf: Buffer, password?: string, opts: { ocrU
       if (err?.name === 'PasswordException') return { status: 'password', incorrect: err.code === 2 };
       return { status: 'unreadable', message: 'This PDF could not be opened.' };
     }
-    const typed = asResult(items, readRows(items, { card: opts.card }));
+    const first = readRows(items, { card: opts.card });
+    const typed = asResult(items, first);
     if (typed.status === 'ok') return typed;
+    const bare = !!first.bare;
     // A picture, or letters stored under the wrong codes, so that not one date or amount can be seen in all that text
     const legible = /\d{1,2}[\s/.-](?:\d{1,2}|[A-Za-z]{3,9})[\s/.,'’-]+\d{2,4}/.test(typed.text || '') && /\d[.,]\d/.test(typed.text || '');
-    if (typed.reason !== 'scan') { if (legible) return typed; typed.reason = 'scan'; }
+    if (typed.reason !== 'scan') { if (legible && !bare) return typed; typed.reason = 'scan'; }
     if (!opts.ocrUntil) return typed;
     try {
       const seen = await recognisePages(buf, password, opts.ocrUntil);
       if (!seen) return { ...typed, reason: 'time' };
       if (seen === 'long') return typed;
-      const read = asResult(seen, readRows(seen, { scanned: true, card: opts.card }));
-      return read.status === 'ok' ? { ...read, scanned: true } : { ...read, reason: 'scan' };
+      const second = readRows(seen, { scanned: true, card: opts.card });
+      const read = asResult(seen, second);
+      // Its pictures hold no list either. The typed text is kept: it's exact
+      if (bare && second.bare) return { ...typed, reason: 'summary', message: 'This PDF has only a summary, without a list of transactions. Download the full statement from your bank instead.' };
+      if (read.status === 'ok') return { ...read, scanned: true };
+      // Not a picture after all: its typed layout tells more than the recognised one
+      return bare ? { ...typed, reason: 'layout' } : { ...read, reason: 'scan' };
     } catch (e) {
       console.warn('Text recognition failed:', (e as Error).message.slice(0, 200));
       return typed;

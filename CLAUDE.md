@@ -218,6 +218,7 @@
   (untouched entries only, copies in `money_accounts/<phone>/removed`). The log line "Statement not readable: bank=… reason=… <outline>" shows the page's form with every name, word and digit hidden (`outline`);
   it's kept on the statement's record too, for Wallet's "Copy why these failed". "Search again" (`retry`) opens the failed ones once more.
 - Statements that are only a picture (`lib/statementOcr.ts`): Tesseract (open source, runs on our own server; data in `@tesseract.js-data/eng`) reads them, about a second a page, at most 12 pages; `proveScanned` settles ₹ misread as 3 by the balance.
+  A PDF whose text has balances but no list at all (`bare`; some SBI e-statements) is looked at as a picture too, then reported as `reason: 'summary'`. Never call such a month "no transactions": what SBI's summary columns mean isn't known.
   Its files are listed in `outputFileTracingIncludes` (`next.config.ts`): a new route that reads statements must be added there.
 - A check has about a minute: statements left over are counted in `statementsLeft`, and the app asks for more (`{more: true}`) until none are left.
 - The Gmail sync workflow asks for every 15 minutes, but GitHub really runs it every 4 to 7 hours. Anything a person is waiting for must run from their own request (`readInBackground` waits for a check already running).

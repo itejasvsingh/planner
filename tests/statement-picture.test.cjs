@@ -38,3 +38,32 @@ test('what the log says about an unread statement shows its form, never what’s
   assert.match(o, /99\/99\/9999 upi/);
   assert.doesNotMatch(o, /rahul|sharma|anil|mehta|secret|abcde|[0-8]/i);
 });
+
+/** A one-page PDF with these lines of text (made up). */
+function typedPdf(lines) {
+  const draw = lines.map((cells, i) => cells.map(([x, t]) => `BT /F1 11 Tf ${x} ${780 - i * 30} Td (${t}) Tj ET`).join('\n')).join('\n');
+  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${draw.length}>>stream\n${draw}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  let out = '%PDF-1.4\n';
+  const at = parts.map((p, i) => { const o = out.length; out += `${i + 1} 0 obj${p}endobj\n`; return o; });
+  const xref = out.length;
+  out += `xref\n0 6\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
+
+test('a PDF whose text is only a summary is looked at as a picture too, before it’s said to have no list', async () => {
+  const file = typedPdf([
+    [[400, 'As on 30-11-26']], [[40, 'BALANCE']], [[40, 'SUMMARY'], [200, 'Rs.1234.5'], [400, 'TRANSACTION']],
+    [[40, 'Never share your debit/credit card number, CVV or PIN with anyone']], [[200, 'Deposit'], [260, 'Lien'], [320, 'Hold'], [460, 'Available Balance']],
+    [[40, 'TRANSACTION OVERVIEW*']], [[40, 'SAVING ACCOUNT'], [200, 'INR'], [260, '1'], [320, '0'], [460, '1,234.50']], [[40, 'Total INR: Rs. 1,234.50']],
+    [[40, '*Every deposit is insured up to a sum of Rs. 5 lakh for the amount held']], [[40, 'Some Person, November 2026']],
+    [[40, 'Mode of Holding'], [200, 'Lien Amount'], [300, 'MOD** Balance'], [420, 'Available Balance']],
+    [[40, 'XXXXXXX0001'], [150, 'Regular'], [200, 'INR'], [260, '1,234.50'], [330, '0'], [400, '0.00'], [460, '1,234.50']],
+    [[40, 'Available Balance'], [460, '1,234.50']], [[40, 'Multi-Option Deposit Balance'], [460, '0.00']],
+  ]);
+  const waiting = await readStatement(file);
+  assert.deepEqual([waiting.status, waiting.reason], ['unreadable', 'scan'], 'its pictures haven’t been looked at yet');
+  const r = await readStatement(file, undefined, { ocrUntil: Date.now() + 60_000 });
+  assert.deepEqual([r.status, r.reason], ['unreadable', 'summary'], r.message);
+  assert.doesNotMatch(r.outline, /[0-8]|person/i);
+});

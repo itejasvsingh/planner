@@ -357,13 +357,23 @@ function prove(found: Entry[], openings: number[]): Proof {
 
 const NOTHING = /\bno\s+(?:transactions?|activity|records?|entries)\b(?!\s+(?:fees?|charges?|limit))|\b(?:not|n't)\s+(?:have|had|made|find|found)\s+any\s+transactions?\b/i;
 
-// SBI's emailed statement for a quiet month has no table, only its overview: "SAVING ACCOUNT INR 0 0 1,234.56" (in, out, balance)
-const QUIET = /\baccount\s+(?:inr\s+)?(?:0(?:\.0+)?|-)\s+(?:0(?:\.0+)?|-)\s+[\d,]*\d\.\d{1,2}(?![\d.])/i;
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+const DATED_LINE = new RegExp(`^\\s*(?:\\d{1,4}[.)]?\\s+)?(?:\\d{1,2}[\\s/.-]+(?:\\d{1,2}[\\s/.-]|${MONTH}\\b)|\\d{4}[/-]\\d{1,2}[/-]\\d{1,2}(?!\\d)|${MONTH}\\s+\\d{1,2}(?!\\d))`, 'i');
+const LIST_HEADING = /\bdate\b.*\b(?:narration|particulars|description|details|remarks|reference|withdrawals?|deposits?|debits?|credits?|amount|balance)\b/i;
+
+/**
+ * Balances, but no dated line and no heading of a list: some SBI e-statements hold only summaries. That isn't the same as "no transactions":
+ * what their summary columns mean isn't known, so nothing is claimed about the month.
+ */
+const onlySummary = (lines: string[]) => /\baccount\b/i.test(lines.join('\n')) && lines.some((l) => /\bbalance\b/i.test(l)) && lines.some((l) => /\d\.\d{1,2}(?![\d.])/.test(l)) &&
+  !lines.some((l) => DATED_LINE.test(l) || LIST_HEADING.test(l));
 
 export type Reading = {
   rows: StatementRow[]; lines: string[];
   /** It's a statement, for a time with no transactions. */
   empty: boolean;
+  /** Its text has balances but no list of transactions at all (which may still be in a picture). */
+  bare?: boolean;
   card: boolean;
   /** Rows the balance proved, of the rows found (account statements). */
   proved: number; total: number;
@@ -410,8 +420,8 @@ export function readRows(given: PdfItem[], opts: { /** Text recognised from a pi
   if (!rows.length && !opts.scanned && unbalanced.length && !/\bbalance\b/i.test(text)) rows = unbalanced;
 
   const same = closings.some((c) => openings.includes(c));
-  const empty = !rows.length && /statement|account|transactions?/i.test(text) && (NOTHING.test(text) || (!best.total && !tables && QUIET.test(text)) || (same && !best.total && !movesMoney(loose[0].cells, tables)));
-  return { rows, lines, empty, card: false, proved: Math.floor(best.proved), total: best.total };
+  const empty = !rows.length && /statement|account|transactions?/i.test(text) && (NOTHING.test(text) || (same && !best.total && !movesMoney(loose[0].cells, tables)));
+  return { rows, lines, empty, bare: !rows.length && !empty && onlySummary(lines), card: false, proved: Math.floor(best.proved), total: best.total };
 }
 
 /** Some dated line carries two different figures: there are transactions, whether or not they could be read. */
@@ -452,6 +462,6 @@ const FORM = new Set(('date txn tran transaction transactions value post posting
  */
 export function outline(lines: string[], max = 28): string {
   const hide = (l: string) => l.replace(/(?<![\p{N}.,/:-])0(?:\.0+)?(?![\p{N}.,/:-])/gu, 'nil').replace(/\p{N}+/gu, (d) => '9'.repeat(Math.min(d.length, 4))).replace(/[\p{L}\p{M}]+/gu, (w) => (FORM.has(w.toLowerCase()) ? w.toLowerCase() : /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/i.test(w) ? 'Mon' : 'x')).replace(/(?:x[^\w]*){3,}/g, 'x… ').trim();
-  const telling = lines.filter((l) => /\d[.,]\d|\d[/-]\d|balance|debit|credit|withdraw|deposit|date/i.test(l)).map(hide);
+  const telling = lines.filter((l) => /\d[.,]\d|\d[/-]\d|balance|debit|credit|withdraw|deposit|date|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\W{0,3}\d/i.test(l)).map(hide);
   return telling.slice(0, max).map((l) => l.slice(0, 90)).join(' ¶ ');
 }
