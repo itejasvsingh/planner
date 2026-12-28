@@ -284,6 +284,15 @@ test('a month with nothing in it is read, not "couldn’t read"', () => {
   assert.equal(same.empty, true);
 });
 
+test('SBI’s emailed statement for a month without transactions has only its overview', () => {
+  const sbi = (into, out) => readRows([...page([
+    [[40, 'Welcome Mr. Some Person'], [400, 'As on 30-11-26']], [[40, 'Balance'], [200, 'Summary Rs.1234.5'], [400, 'Transaction']],
+    [[40, 'TRANSACTION OVERVIEW*']], [[40, 'SAVING ACCOUNT'], [200, 'INR'], [300, into], [380, out], [460, '1,234.50']], [[40, 'Total INR: Rs. 1,234.50']],
+  ]), ...page([[[40, 'As on 30-11-26']], [[40, 'Account Number'], [200, 'Account Status'], [400, 'Current Balance']], [[40, 'XXXXXXX0001'], [200, 'INR'], [300, '1,234.50'], [380, '0.00'], [440, '0.00'], [520, '1,234.50']]], 2)]);
+  assert.deepEqual([sbi('0', '0').rows, sbi('0', '0').empty], [[], true]);
+  assert.equal(sbi('500.00', '0').empty, false, 'money moved: it has to be read, not called empty');
+});
+
 test('a leaflet sent with the statement isn’t one', () => {
   const got = readRows(page([[[40, 'Most Important Terms and Conditions']], [[40, 'Finance charges are 3.50% a month from 01/12/2026. Late fee 500.00']]]));
   assert.deepEqual([got.rows.length, got.empty], [0, false]);

@@ -357,6 +357,9 @@ function prove(found: Entry[], openings: number[]): Proof {
 
 const NOTHING = /\bno\s+(?:transactions?|activity|records?|entries)\b(?!\s+(?:fees?|charges?|limit))|\b(?:not|n't)\s+(?:have|had|made|find|found)\s+any\s+transactions?\b/i;
 
+// SBI's emailed statement for a quiet month has no table, only its overview: "SAVING ACCOUNT INR 0 0 1,234.56" (in, out, balance)
+const QUIET = /\baccount\s+(?:inr\s+)?(?:0(?:\.0+)?|-)\s+(?:0(?:\.0+)?|-)\s+[\d,]*\d\.\d{1,2}(?![\d.])/i;
+
 export type Reading = {
   rows: StatementRow[]; lines: string[];
   /** It's a statement, for a time with no transactions. */
@@ -407,7 +410,7 @@ export function readRows(given: PdfItem[], opts: { /** Text recognised from a pi
   if (!rows.length && !opts.scanned && unbalanced.length && !/\bbalance\b/i.test(text)) rows = unbalanced;
 
   const same = closings.some((c) => openings.includes(c));
-  const empty = !rows.length && /statement|account|transactions?/i.test(text) && (NOTHING.test(text) || (same && !best.total && !movesMoney(loose[0].cells, tables)));
+  const empty = !rows.length && /statement|account|transactions?/i.test(text) && (NOTHING.test(text) || (!best.total && !tables && QUIET.test(text)) || (same && !best.total && !movesMoney(loose[0].cells, tables)));
   return { rows, lines, empty, card: false, proved: Math.floor(best.proved), total: best.total };
 }
 
@@ -441,14 +444,14 @@ function readCard(items: PdfItem[], loose: { slack: number; cells: PdfItem[] }[]
 // Words that belong to the form, not to the person: all that an outline may show
 const FORM = new Set(('date txn tran transaction transactions value post posting description narration particulars details remarks reference ref no chq cheque number utr branch init type mode id ' +
   'withdrawal withdrawals deposit deposits debit debits credit credits amount amt balance bal running closing opening available total totals brought carried forward statement account summary period from to of ' +
-  'dr cr inr rs upi neft imps rtgs ach page savings current minimum due payment limit points reward sl sr').split(' '));
+  'nil dr cr inr rs upi neft imps rtgs ach page savings current minimum due payment limit points reward sl sr').split(' '));
 
 /**
- * How an unread statement is laid out, for the log: letters become "x" except the form's own words, every digit "9".
+ * How an unread statement is laid out, for the log: letters become "x" except the form's own words, every digit "9" (a bare zero "nil").
  * No name, number or amount can be told from it.
  */
 export function outline(lines: string[], max = 28): string {
-  const hide = (l: string) => l.replace(/\p{N}+/gu, (d) => '9'.repeat(Math.min(d.length, 4))).replace(/[\p{L}\p{M}]+/gu, (w) => (FORM.has(w.toLowerCase()) ? w.toLowerCase() : /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/i.test(w) ? 'Mon' : 'x')).replace(/(?:x[^\w]*){3,}/g, 'x… ').trim();
+  const hide = (l: string) => l.replace(/(?<![\p{N}.,/:-])0(?:\.0+)?(?![\p{N}.,/:-])/gu, 'nil').replace(/\p{N}+/gu, (d) => '9'.repeat(Math.min(d.length, 4))).replace(/[\p{L}\p{M}]+/gu, (w) => (FORM.has(w.toLowerCase()) ? w.toLowerCase() : /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/i.test(w) ? 'Mon' : 'x')).replace(/(?:x[^\w]*){3,}/g, 'x… ').trim();
   const telling = lines.filter((l) => /\d[.,]\d|\d[/-]\d|balance|debit|credit|withdraw|deposit|date/i.test(l)).map(hide);
   return telling.slice(0, max).map((l) => l.slice(0, 90)).join(' ¶ ');
 }

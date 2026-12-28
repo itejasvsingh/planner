@@ -621,10 +621,10 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
           let res = await readStatement(buf, undefined, how);
           // Some banks attach a leaflet (terms, offers) before the statement itself
           for (const other of pdfs.slice(1)) {
-            if (res.status !== 'unreadable') break;
+            if (res.status === 'password' || (res.status === 'ok' && res.rows.length)) break;
             const next = await load(other);
             const r = await readStatement(next, undefined, how);
-            if (r.status !== 'unreadable') { buf = next; res = r; }
+            if (r.status === 'password' || (r.status === 'ok' && (r.rows.length || res.status !== 'ok'))) { buf = next; res = r; }
           }
           const locked = res.status === 'password';
           let opener: string | null = null;
@@ -738,7 +738,7 @@ async function syncMailbox(phone: string, box: Mailbox, deadline: number, opts: 
       }
       patch.statementsLeft = waiting.filter((id) => !done.has(id) && !tried[id]).length;
       // Counts only: how far this check got
-      if (todo.length) console.info(`Statements: ${todo.length} to open, ${todo.filter((id) => done.has(id)).length} finished, ${todo.filter((id) => tried[id]).length} locked, ${Object.keys(errors).length} with errors, ${Math.round((deadline - Date.now()) / 1000)} s left`);
+      if (todo.length) console.info(`Statements: ${todo.length} to open, ${todo.filter((id) => done.has(id)).length} finished, ${todo.filter((id) => tried[id]).length} locked (${[...new Set(todo.filter((id) => tried[id]).map((id) => tried[id].bank))].join(', ')}), ${Object.keys(errors).length} with errors, ${Math.round((deadline - Date.now()) / 1000)} s left`);
       patch.statementTried = tried;
       patch.statementErrors = errors;
       if (guessed) patch.statementGeneratorLast = { used: true, triedCount: guesses, result: guessed, at: Date.now() };
