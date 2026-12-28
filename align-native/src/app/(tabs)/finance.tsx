@@ -21,7 +21,7 @@ import FriendsCard from '@/components/finance/FriendsCard';
 import ReviewSheet from '@/components/finance/ReviewSheet';
 import CategoryPicker from '@/components/CategoryPicker';
 import { findSuspicious } from '@/lib/suspicious';
-import { clock, todayKey } from '@/lib/dates';
+import { clock, forDay, todayKey } from '@/lib/dates';
 import NinetyDayView from '@/components/finance/NinetyDayView';
 import { savePlace } from '@/lib/places-store';
 import { spotCentre, type Spot } from '@/lib/places';
@@ -33,7 +33,7 @@ function splitLabel(item: any) {
     if (!s) return '';
     return s.people.length === 1 ? `Split with ${s.people[0].name}` : `Split with ${s.people.length}`;
 }
-import { collapseQuickAddOnScroll } from '@/lib/quick-add-state';
+import { collapseQuickAddOnScroll, pinLater, showAdded } from '@/lib/quick-add-state';
 import ScreenHeader, { HeaderButton } from '@/components/ScreenHeader';
 import { kindForType, resolveCategory, tintColors } from '@/lib/categories';
 import { useCategoryConfig } from '@/lib/use-category-config';
@@ -317,7 +317,7 @@ export default function FinanceScreen() {
         setIsSheetVisible(true);
     };
 
-    const handleSave = async (updates: any) => {
+    const handleSave = async (updates: any, later?: { pin?: Parameters<typeof pinLater>[1] }) => {
         if (editingItem) {
             // Changing a transaction's category teaches Align that merchant's category for next time.
             // Switching it to a Transfer (family, your own account) teaches that this payee isn't spending.
@@ -327,7 +327,10 @@ export default function FinanceScreen() {
             }
             await updateItem(editingItem.id, updates);
         } else {
-            await addItem(updates); // addExpense handles ID in hook usually, but we spread
+            const id = await addItem(updates);
+            // Taking back a refund would also have to restore the spend it reversed: that stays in the edit sheet
+            showAdded({ ids: id && !updates.refundOf ? [id] : [], text: `Added ${updates.title} ${formatMoney(Number(updates.amount) || 0)}${forDay(updates.date)}` });
+            if (id && later?.pin) void pinLater([id], later.pin, updateItem);
         }
     };
 

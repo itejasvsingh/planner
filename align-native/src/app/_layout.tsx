@@ -71,7 +71,8 @@ function RootNav() {
 
     // First, handle onboarding flow
     if (!hasSeenOnboarding && !phone) {
-      if (seg !== 'welcome' && seg !== 'onboarding') {
+      // 'login' is where the last slide leads; the flag it saves is read again only after this runs
+      if (seg !== 'welcome' && seg !== 'onboarding' && seg !== 'login') {
         router.replace('/welcome' as any);
       }
       return;

@@ -3,7 +3,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db, whenSignedIn } from '@/lib/firebase';
 import { usePhone } from '@/lib/phone-context';
 import { getItem, setItem } from '@/lib/storage';
-import type { CategoryConfig } from '@/lib/categories';
+import { isCategoryName, type CategoryConfig } from '@/lib/categories';
 import { pushOp } from '@/lib/outbox';
 import { merchantKey } from '@/lib/merchant-key';
 
@@ -103,7 +103,8 @@ export function useCategoryConfig() {
   const learnMerchant = useCallback(async (merchant: string | null | undefined, category: string, type?: string) => {
     const k = merchantKey(merchant);
     const current = entryFor(key).config;
-    if (!k || !category) return;
+    // An expense added without a name is called after its category: correcting it says nothing about a payee
+    if (!k || !category || isCategoryName(merchant, current)) return;
     const transfer = type === 'transfer';
     const merchants = { ...(current.merchants || {}) };
     const transfers = { ...(current.transferMerchants || {}) };

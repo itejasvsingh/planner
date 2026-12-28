@@ -48,3 +48,13 @@ export function clock(hhmm?: string | null) {
   const h = Number(m[1]);
   return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
 }
+
+/** "Today", "Yesterday", or "27 Dec". */
+export function dayLabel(key: string) {
+  if (!key || key === todayKey()) return 'Today';
+  if (key === formatDateKey(addDays(parseDateKey(todayKey()), -1))) return 'Yesterday';
+  return parseDateKey(key).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/** For "Added Lunch ₹250": " for yesterday", " for 27 Dec", or nothing for today. */
+export const forDay = (key: string) => (!key || key === todayKey() ? '' : ` for ${dayLabel(key).replace('Yesterday', 'yesterday')}`);

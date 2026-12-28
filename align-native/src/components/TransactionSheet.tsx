@@ -1,13 +1,13 @@
-import { Modal, View, ScrollView, KeyboardAvoidingView } from 'react-native';
+import { Keyboard, Modal, Platform, View, ScrollView, KeyboardAvoidingView } from 'react-native';
 import { Text, TextInput } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { Colors, Radius, Type } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useSheetBottom } from '@/lib/bottom-space';
 import { ChevronDown, ChevronUp, MapPin, X, Trash2 } from 'lucide-react-native';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import SegmentedControl from './SegmentedControl';
-import { DEFAULT_CATEGORY, categoriesFor, kindForType, resolveCategory, type CategoryKind } from '@/lib/categories';
+import { DEFAULT_CATEGORY, categoriesFor, kindForType, resolveCategory, tintColors, type CategoryKind } from '@/lib/categories';
 import CategoryPicker from './CategoryPicker';
 import { DatePick } from './form/QuickPick';
 import { usePhone } from '@/lib/phone-context';
@@ -18,8 +18,11 @@ import { useCategoryConfig } from '@/lib/use-category-config';
 import { geoSupported, getPosition } from '@/lib/geo';
 import { isLatLng, nearestPlace, type LatLng } from '@/lib/places';
 import { savePlace, usePlaces } from '@/lib/places-store';
-import { autoPlace } from '@/lib/auto-place';
+import { autoPlace, placeAfterSaving } from '@/lib/auto-place';
 import PlacesMap from '@/components/finance/PlacesMap';
+import { quickPicks, type QuickPick } from '@/lib/quick-picks';
+import { dayLabel } from '@/lib/dates';
+import { knownCategory } from '@/lib/quick-parse';
 import { parseTags, refundPatches, refundTargets, tagsText } from '@/lib/refunds';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -50,7 +53,8 @@ interface TransactionSheetProps {
     /** Before saving a new expense: how it moves that category's budget (null when there's nothing to say). */
     awareness?: (category: string, amount: number) => string | null;
     onPatchItem?: (id: string, patch: Record<string, unknown>) => void | Promise<unknown>;
-    onSave: (updates: any) => Promise<void>;
+    /** `pin`: where a new expense was made, when the phone hadn't answered yet as it was saved. */
+    onSave: (updates: any, later?: { pin?: ReturnType<typeof autoPlace> }) => Promise<void>;
     onDelete?: (id: string) => Promise<void>;
 }
 
@@ -66,7 +70,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
     const [title, setTitle] = useState('');
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState(DEFAULT_CATEGORY.expense);
-        const [date, setDate] = useState('');
+    const [date, setDate] = useState('');
     const [time, setTime] = useState('');
     const [isRecurring, setIsRecurring] = useState(false);
     const [isSplit, setIsSplit] = useState(false);
@@ -87,9 +91,15 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
     const [showMap, setShowMap] = useState(false);
     const [placeAuto, setPlaceAuto] = useState(false);
     const placeTouched = useRef(false);
+    const pin = useRef<ReturnType<typeof autoPlace> | null>(null);
+    const amountRef = useRef<TextInput>(null);
+    const saving = useRef(false);
     // Opening "More options" (or turning Split on) scrolls down so what appeared is in view
     const formScroll = useRef<ScrollView>(null);
     const scrollWhenGrown = useRef(false);
+    // Adding: "More options" opens at its top, where the date and the card are
+    const moreTop = useRef(0);
+    const scrollToMore = useRef(false);
     const [excluded, setExcluded] = useState(false);
     const { phone } = usePhone();
     const cardData = useCards(phone);
@@ -129,9 +139,10 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
             setPlaceAuto(false);
             placeTouched.current = false;
             // A new expense is pinned where you are now, unless you change it first (or turned automatic pinning off)
-            if (!item) void autoPlace().then(r => { if (r && !placeTouched.current) { setPlace(r.place); if (r.placeName) setPlaceName(r.placeName); setPlaceAuto(true); } });
+            saving.current = false;
+            pin.current = item ? null : autoPlace();
+            void pin.current?.then(r => { if (r && !placeTouched.current) { setPlace(r.place); if (r.placeName) setPlaceName(r.placeName); setPlaceAuto(true); } });
             setMoreOpen(startSplit || (!!item && (item.bookmarked === true || item.excluded === true || !!item.note || !!item.tags?.length || !!item.refundOf || !!item.isRecurring || !!splitOf(item) || isLatLng(item.place))));
-            if (startSplit) scrollWhenGrown.current = true;
             setExcluded(item?.excluded === true);
             // Keep the time the bank gave (editing must never wipe it)
             setTime(item?.time || '');
@@ -171,46 +182,70 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
 
     const splitError = isSplit && type === 'expense' ? buildSplit(parseFloat(amount) || 0, splitDraft).error : undefined;
     const splitInvalid = !!splitError;
-    const canSave = !!amount && !!title && !splitInvalid;
+    const amountOk = item ? !!amount : parseFloat(amount) > 0;
+    // A new one needs only an amount: without a name it's called after its category
+    const canSave = amountOk && (!item || !!title) && !splitInvalid;
 
-    const handleSave = async () => {
-        if (!amount || !title) return; // Basic validation
-        
+    // What you add most, one tap away
+    const picks = useMemo(() => (visible && !item ? quickPicks(items) : []), [visible, item, items]);
+    const tapPick = (p: QuickPick) => {
+        const rule = merchantRule(p.title);
+        const nextType = rule?.transfer ? 'transfer' : 'expense';
+        const nextCategory = resolveCategory(rule?.category || p.category, nextType, categoryConfig).name;
+        // With the amount typed, the tap saves it. Before that, or while splitting, it only fills in the name
+        if (parseFloat(amount) > 0 && !isSplit) return void handleSave({ title: p.title, type: nextType, category: nextCategory });
+        setTitle(p.title);
+        setType(nextType);
+        setCategory(nextCategory);
+        setCategoryTouched(true);
+        amountRef.current?.focus();
+    };
+
+    const handleSave = async (chosen: { title?: string; type?: string; category?: string } = {}) => {
+        const kind = chosen.type ?? type;
+        const cat = chosen.category ?? category;
+        const name = (chosen.title ?? title).trim() || (item ? '' : resolveCategory(cat, kindForType(kind), categoryConfig).name);
+        if (!amountOk || !name || saving.current) return;
+
         const finalAmount = parseFloat(amount) || 0;
-        const splitting = isSplit && type === 'expense';
+        // Where you are now isn't where you were yesterday: only today's expenses are pinned by themselves
+        const isToday = date === dateToKey(new Date());
+        const elsewhere = !item && placeAuto && !isToday;
+        const splitting = isSplit && kind === 'expense';
         const built = splitting ? buildSplit(finalAmount, splitDraft, item ? splitOf(item) : null) : null;
         if (built?.error) return; // shown under the split
+        saving.current = true; // a second tap must not add it twice
 
-        const isRefund = type === 'income' || type === 'deposit';
+        const isRefund = kind === 'income' || kind === 'deposit';
         const target = isRefund ? refundOf : null;
         // The spend a refund points at (or no longer points at) shows only what is left
         if ((target || item?.refundOf) && onPatchItem) {
             for (const p of refundPatches(items, item?.id, item?.refundOf, target, finalAmount)) await onPatchItem(p.id, p.patch);
         }
         await onSave({
-            type,
-            title,
+            type: kind,
+            title: name,
             note: note.trim().slice(0, 200),
             tags: parseTags(tagInput),
             refundOf: target,
             amount: built?.split ? built.split.yourShare : finalAmount,
-            category,
+            category: cat,
             date,
             // Only send a time when there is one: an empty value would erase the bank's time
             ...(time ? { time } : {}),
             isRecurring,
             bookmarked,
             excluded,
-            place: type === 'expense' ? place : null,
-            placeName: type === 'expense' && (place || placeName.trim()) ? placeName.trim() || null : null,
+            place: kind === 'expense' && !elsewhere ? place : null,
+            placeName: kind === 'expense' && !elsewhere && (place || placeName.trim()) ? placeName.trim() || null : null,
             ...(isRecurring ? { recurringFrequency: 'monthly' } : {}),
             // Which credit card paid (kept as-is when the choice isn't shown)
-            ...(type === 'expense' && cardChoices.length ? { cardLast4: cardLast4 || null } : {}),
+            ...(kind === 'expense' && cardChoices.length ? { cardLast4: cardLast4 || null } : {}),
             // Turning a split off clears it, including older shapes
             ...(built?.split ? { split: built.split, splits: [] } : item && splitOf(item) ? { split: null, splits: [] } : {}),
-        });
+        }, !item && kind === 'expense' && !place && !placeTouched.current && isToday && pin.current ? { pin: placeAfterSaving(pin.current) } : undefined);
         // A place you named becomes a one-tap chip (and names later pins made nearby)
-        if (type === 'expense' && place && placeName.trim()) void savePlace(placeName, place);
+        if (kind === 'expense' && !elsewhere && place && placeName.trim()) void savePlace(placeName, place);
         onClose();
     };
 
@@ -223,74 +258,8 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
     };
 
 
-    return (
-        <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-            <KeyboardAvoidingView 
-                behavior="padding"
-                style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
-            >
-                <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: sheetBottom, maxHeight: '92%' }}>
-                    
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                        <Text style={[Type.title, { color: c.text }]}>{item ? 'Edit transaction' : 'New transaction'}</Text>
-                        <Pressable onPress={onClose} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: c.backgroundMuted, borderRadius: Radius.pill }}>
-                            <X color={c.textSecondary} size={18} />
-                        </Pressable>
-                    </View>
-
-                    <ScrollView
-                        ref={formScroll}
-                        style={{ flexShrink: 1 }}
-                        showsVerticalScrollIndicator={false}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={{ gap: 16, paddingBottom: 4 }}
-                        onContentSizeChange={() => { if (scrollWhenGrown.current) { scrollWhenGrown.current = false; formScroll.current?.scrollToEnd({ animated: true }); } }}
-                    >
-                        <SegmentedControl 
-                            tabs={['Expense', 'Income', 'Transfer']} 
-                            activeTab={type === 'expense' ? 'Expense' : (type === 'transfer' ? 'Transfer' : 'Income')} 
-                            onTabChange={(t) => setType(t.toLowerCase())} 
-                        />
-
-                        {/* Huge Amount Input */}
-                        <View style={{ alignItems: 'center', paddingVertical: 4 }}>
-                            <Text style={[Type.caption, { color: c.textTertiary, marginBottom: 4 }]}>Amount</Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                <Text style={[Type.displayLg, { fontSize: 28, color: type === 'income' ? c.income : (type === 'transfer' ? c.textSecondary : c.text), marginRight: 4 }]}>₹</Text>
-                                <TextInput 
-                                    accessibilityLabel="Amount"
-                                    value={amount}
-                                    onChangeText={setAmount}
-                                    keyboardType="decimal-pad"
-                                    placeholder="0"
-                                    placeholderTextColor={c.textTertiary}
-                                    style={[Type.displayLg, { fontSize: 28, color: type === 'income' ? c.income : (type === 'transfer' ? c.textSecondary : c.text), width: Math.max(44, (amount || '0').length * 18 + 14), textAlign: 'center', padding: 0, marginRight: 22 }]}
-                                />
-                            </View>
-                        </View>
-
-                        {/* Title */}
-                        <View style={{ gap: 8 }}>
-                            <TextInput
-                                accessibilityLabel="Title"
-                                value={title}
-                                onChangeText={(t) => {
-                                    setTitle(t);
-                                    // A payee you've categorised before brings its category along (and Family /
-                                    // your own accounts make it a transfer)
-                                    const rule = merchantRule(t);
-                                    if (rule && !categoryTouched) {
-                                        if (!item && rule.transfer && type === 'expense') setType('transfer');
-                                        if (!item && !rule.transfer && type === 'transfer') setType('expense');
-                                        setCategory(rule.category);
-                                    }
-                                }}
-                                placeholder="What was this for?"
-                                placeholderTextColor={c.textTertiary}
-                                style={{ backgroundColor: c.backgroundElement, borderWidth: 1, borderColor: c.border, color: c.text, paddingHorizontal: 14, paddingVertical: 11, borderRadius: Radius.md, fontSize: 16 }}
-                            />
-                        </View>
-
+    // Editing shows these in the form; adding keeps them under "More options"
+    const dateField = (
                         <View style={{ gap: 8 }}>
                             <DatePick value={keyToDate(date)} onChange={d => setDate(dateToKey(d))} mode="past" />
                             {item?.autoDetected ? (
@@ -299,14 +268,9 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                 </Text>
                             ) : null}
                         </View>
-
-                        {/* Category Selector */}
-                        <View>
-                            <Text style={[Type.label, { color: c.textSecondary, marginBottom: 8 }]}>Category</Text>
-                            <CategoryPicker layout="row" kind={kindForType(type)} value={category} onChange={(v) => { setCategory(v); setCategoryTouched(true); }} />
-                            {!item && type === 'expense' && awareness && (() => { const note = awareness(category, parseFloat(amount) || 0); return note ? <Text style={[Type.caption, { color: c.textSecondary, marginTop: 8 }]}>{note}</Text> : null; })()}
-                        </View>
-
+    );
+    const paidField = (
+                    <>
                         {/* Paid with: read off the bank alert; only editable if the user says it's wrong */}
                         {type === 'expense' && detectedSource && !disputed && (
                             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -337,6 +301,123 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                 </ScrollView>
                             </View>
                         )}
+                    </>
+    );
+
+    return (
+        <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}
+            // The number pad is up as the sheet opens (Android ignores autoFocus inside a modal)
+            onShow={() => { if (!item && Platform.OS !== 'web') setTimeout(() => amountRef.current?.focus(), 80); }}>
+            <KeyboardAvoidingView 
+                behavior="padding"
+                style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
+            >
+                <View style={{ backgroundColor: c.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: sheetBottom, maxHeight: '92%' }}>
+                    
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: item ? 16 : 10 }}>
+                        <Text style={[Type.title, { color: c.text }]}>{item ? 'Edit transaction' : type === 'income' ? 'Add income' : type === 'transfer' ? 'Add transfer' : 'Add expense'}</Text>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={onClose} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: c.backgroundMuted, borderRadius: Radius.pill }}>
+                            <X color={c.textSecondary} size={18} />
+                        </Pressable>
+                    </View>
+
+                    <ScrollView
+                        ref={formScroll}
+                        style={{ flexShrink: 1 }}
+                        showsVerticalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={{ gap: item ? 16 : 12, paddingBottom: 4 }}
+                        onContentSizeChange={() => { if (scrollToMore.current) { scrollToMore.current = false; formScroll.current?.scrollTo({ y: moreTop.current, animated: true }); } if (scrollWhenGrown.current) { scrollWhenGrown.current = false; formScroll.current?.scrollToEnd({ animated: true }); } }}
+                    >
+                        <SegmentedControl 
+                            tabs={['Expense', 'Income', 'Transfer']} 
+                            activeTab={type === 'expense' ? 'Expense' : (type === 'transfer' ? 'Transfer' : 'Income')} 
+                            onTabChange={(t) => setType(t.toLowerCase())} 
+                        />
+
+                        {/* Huge Amount Input */}
+                        <View style={{ alignItems: 'center', paddingVertical: item ? 4 : 0 }}>
+                            {item ? <Text style={[Type.caption, { color: c.textTertiary, marginBottom: 4 }]}>Amount</Text> : null}
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <Text style={[Type.displayLg, { fontSize: item ? 28 : 40, lineHeight: item ? undefined : 48, color: type === 'income' ? c.income : (type === 'transfer' ? c.textSecondary : c.text), marginRight: 4 }]}>₹</Text>
+                                <TextInput 
+                                    ref={amountRef}
+                                    autoFocus={!item && Platform.OS === 'web'}
+                                    accessibilityLabel="Amount"
+                                    value={amount}
+                                    onChangeText={t => setAmount(t.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1'))}
+                                    keyboardType="decimal-pad"
+                                    placeholder="0"
+                                    placeholderTextColor={c.textTertiary}
+                                    style={[Type.displayLg, { fontSize: item ? 28 : 40, lineHeight: item ? undefined : 48, color: type === 'income' ? c.income : (type === 'transfer' ? c.textSecondary : c.text), width: item ? Math.max(44, (amount || '0').length * 18 + 14) : Math.max(56, (amount || '0').length * 23 + 16), textAlign: 'center', padding: 0, marginRight: 22 }]}
+                                />
+                            </View>
+                        </View>
+
+                        {/* One tap: what it was, and it's saved */}
+                        {!startSplit && type === 'expense' && picks.length > 0 && (
+                            <View style={{ gap: 8 }}>
+                                <Text style={[Type.label, { color: c.textSecondary }]}>{parseFloat(amount) > 0 && !isSplit ? 'Tap what it was to save' : 'What was it?'}</Text>
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                                    {picks.map(p => {
+                                        const cat = resolveCategory(p.category, 'expense', categoryConfig);
+                                        const Icon = cat.icon;
+                                        const on = title === p.title;
+                                        return (
+                                            <Pressable key={p.title} accessibilityRole="button" accessibilityState={{ selected: on }}
+                                                accessibilityLabel={parseFloat(amount) > 0 && !isSplit ? `Save ₹${amount} for ${p.title}` : p.title}
+                                                onPress={() => tapPick(p)}
+                                                style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, borderColor: on ? c.accentFill : c.border, backgroundColor: on ? c.accentFill : c.backgroundElement }}>
+                                                <Icon size={16} color={on ? c.onAccent : tintColors(cat.tint, isDark).fg} />
+                                                <Text style={{ color: on ? c.onAccent : c.text, fontSize: 15, fontWeight: '600' }}>{p.title}</Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                            </View>
+                        )}
+
+                        {/* Title */}
+                        <View style={{ gap: 8 }}>
+                            <TextInput
+                                accessibilityLabel="Title"
+                                value={title}
+                                onChangeText={(t) => {
+                                    setTitle(t);
+                                    // A payee you've categorised before brings its category along (and Family /
+                                    // your own accounts make it a transfer)
+                                    const rule = merchantRule(t);
+                                    if (rule && !categoryTouched) {
+                                        if (!item && rule.transfer && type === 'expense') setType('transfer');
+                                        if (!item && !rule.transfer && type === 'transfer') setType('expense');
+                                        setCategory(rule.category);
+                                    } else if (!item && !categoryTouched && type === 'expense') {
+                                        const guess = knownCategory(t);
+                                        if (guess) setCategory(resolveCategory(guess, 'expense', categoryConfig).name);
+                                    }
+                                }}
+                                placeholder={item ? 'What was this for?' : 'Name (optional)'}
+                                returnKeyType="done"
+                                placeholderTextColor={c.textTertiary}
+                                style={{ backgroundColor: c.backgroundElement, borderWidth: 1, borderColor: c.border, color: c.text, paddingHorizontal: 14, paddingVertical: 11, borderRadius: Radius.md, fontSize: 16 }}
+                            />
+                        </View>
+
+                        {item ? dateField : null}
+
+                        {/* Category Selector */}
+                        <View>
+                            <Text style={[Type.label, { color: c.textSecondary, marginBottom: 8 }]}>Category</Text>
+                            <CategoryPicker layout="row" kind={kindForType(type)} value={category} onChange={(v) => {
+                                // Called after its category because it had no name: the name follows the category
+                                if (item && title && title === resolveCategory(category, kindForType(type), categoryConfig).name) setTitle(v);
+                                setCategory(v);
+                                setCategoryTouched(true);
+                            }} />
+                            {!item && type === 'expense' && awareness && (() => { const note = awareness(category, parseFloat(amount) || 0); return note ? <Text style={[Type.caption, { color: c.textSecondary, marginTop: 8 }]}>{note}</Text> : null; })()}
+                        </View>
+
+                        {item ? paidField : null}
 
                         {/* More options: folded away unless one is on */}
                         {(() => {
@@ -346,11 +427,11 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                 { label: 'Monthly bill', hint: 'Remind me and auto-log this', on: isRecurring, set: setIsRecurring, show: type === 'expense' },
                                 { label: 'Split with friends', hint: 'Share the bill; only your part counts as spent', on: isSplit, set: setIsSplit, show: type === 'expense' },
                             ].filter(r => r.show);
-                            const active = [...(note || tagInput.trim() ? ['Note'] : []), ...rows.filter(r => r.on).map(r => r.label === 'Leave out of cash flow' ? 'Left out' : r.label === 'Split with friends' ? 'Split' : r.label), ...(place ? ['Place'] : [])];
+                            const active = [...(item ? [] : [dayLabel(date), ...(type === 'expense' && cardLast4 ? [cardChoices.find(o => o.last4 === cardLast4)?.label || ''] : [])]), ...(note || tagInput.trim() ? ['Note'] : []), ...rows.filter(r => r.on).map(r => r.label === 'Leave out of cash flow' ? 'Left out' : r.label === 'Split with friends' ? 'Split' : r.label), ...(place ? ['Place'] : [])];
                             const showPlace = type === 'expense' && (geoSupported() || savedPlaces.length > 0 || !!place);
                             return (
-                                <View>
-                                    <Pressable accessibilityRole="button" accessibilityState={{ expanded: moreOpen }} onPress={() => { scrollWhenGrown.current = !moreOpen; setMoreOpen(!moreOpen); }}
+                                <View onLayout={e => { moreTop.current = e.nativeEvent.layout.y; }}>
+                                    <Pressable accessibilityRole="button" accessibilityState={{ expanded: moreOpen }} onPress={() => { if (item) scrollWhenGrown.current = !moreOpen; else if (!moreOpen) { Keyboard.dismiss(); scrollToMore.current = true; } setMoreOpen(!moreOpen); }}
                                         style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 }}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={[Type.label, { color: c.textSecondary }]}>More options</Text>
@@ -360,6 +441,8 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                     </Pressable>
                                     {moreOpen && (
                                         <View style={{ backgroundColor: c.backgroundElement, borderWidth: 1, borderColor: c.border, borderRadius: Radius.lg, padding: 16, gap: 16, marginTop: 6 }}>
+                                            {item ? null : dateField}
+                                            {item ? null : paidField}
                                             {rows.map(r => (
                                                 <View key={r.label} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                                                     <View style={{ flex: 1, paddingRight: 12 }}>
@@ -427,7 +510,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                                                                 <TextInput
                                                                     accessibilityLabel="Name this place"
                                                                     value={placeName}
-                                                                    onChangeText={setPlaceName}
+                                                                    onChangeText={t => { setPlaceAuto(false); setPlaceName(t); }}
                                                                     maxLength={40}
                                                                     placeholder="Name this place (e.g. Office)"
                                                                     placeholderTextColor={c.textTertiary}
@@ -484,7 +567,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                     </ScrollView>
 
                     {/* Actions: always visible below the form */}
-                    {!!amount && !!title && !!splitError && (
+                    {amountOk && (!item || !!title) && !!splitError && (
                         <Text style={[Type.caption, { color: c.expense, fontWeight: '600', textAlign: 'center', marginTop: 6 }]}>
                             {splitError}
                         </Text>
@@ -497,12 +580,13 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
                             </Pressable>
                         )}
                         <Pressable 
-                            onPress={handleSave} 
+                            accessibilityRole="button"
+                            onPress={() => void handleSave()}
                             style={{ flex: item ? 3 : 1, backgroundColor: canSave ? c.accentFill : c.backgroundMuted, padding: 14, borderRadius: Radius.md, alignItems: 'center' }}
                             disabled={!canSave}
                         >
                             <Text style={[Type.label, { color: canSave ? c.onAccent : c.textTertiary, fontWeight: '700', fontSize: 15 }]}>
-                                {item ? 'Save changes' : 'Add Transaction'}
+                                {item ? 'Save changes' : amountOk ? `Add ₹${Number(amount).toLocaleString('en-IN', { minimumFractionDigits: Number(amount) % 1 ? 2 : 0, maximumFractionDigits: 2 })}` : 'Add'}
                             </Text>
                         </Pressable>
                     </View>

@@ -159,6 +159,11 @@
 - Refresh balances (Wallet → Cards & accounts): `refreshBalances` in `lib/gmail.ts` (`POST /api/money/refresh-balances`) searches the last
   60 days of known-bank emails for balance wording and keeps the newest per account; in the Android app with SMS reading on it also re-sends
   the last 60 days of bank SMS (`lib/balance-refresh.ts`).
+- Adding an expense is amount first (`TransactionSheet` with no `item`): the keypad opens with the sheet, `quickPicks` (`lib/quick-picks.ts`, pure: what you add by hand most, best for the time of day, topped up with starters) save in one tap,
+  the name is optional (the category's name is used), and date, card, split, note and place sit under "More options". Editing keeps the full form. `learnMerchant` ignores a title that is only a category's name (`isCategoryName`), and only today's expenses are pinned by themselves. Every add shows "Added … · Undo" (`showAdded` in `lib/quick-add-state.ts`, drawn by `QuickAddBar`).
+- Quick add reads plain expenses on the phone (`parseInstant` in `lib/quick-parse.ts`: "chai 20", "lunch 250 yesterday", "chai 20, auto 60") and saves them without the AI; it answers only when the amount is clear and the category is known
+  (its word list, or a name used before), everything else goes to `/api/parse`. Add words there with a test, and keep anything that could mean something else in the "goes to the AI" test.
+- Automatic pinning never interrupts: `quietPosition` (`lib/geo*.ts`) shows no pop-up, permission is asked for once, after the first expense is saved, and saving never waits for the position (`pinLater`).
 - Notes, tags and refunds (`align-native/src/lib/refunds.ts`, pure; TransactionSheet → More options): `note`, `tags` (searchable) on any
   transaction; an income can be a refund of a spend (`refundOf`), which stores `refunded` on that spend (`refundPatches`, capped at its
   cost). `amountOf` then counts only the rest and `isIncome` leaves the refund out, so refunds net out instead of showing as income.

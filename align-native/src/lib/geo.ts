@@ -16,3 +16,9 @@ export function getPosition(): Promise<LatLng> {
     );
   });
 }
+
+/** For automatic pinning, which must never get in the way: the browser's question comes up only with `ask`. */
+export async function quietPosition(ask: boolean): Promise<LatLng | null> {
+  const state = await navigator.permissions?.query({ name: 'geolocation' }).then(p => p.state, () => 'prompt');
+  return state === 'granted' || (ask && state !== 'denied') ? getPosition() : null;
+}

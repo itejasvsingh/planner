@@ -251,6 +251,12 @@ export function isInCategory(raw: string | null | undefined, kind: CategoryKind,
   return resolveCategory(raw, kind, config).id === categoryId;
 }
 
+/** Whether a title is only a category's name (what an expense added without a name is called). */
+export function isCategoryName(title: string | null | undefined, config?: CategoryConfig): boolean {
+  const key = String(title || '').trim().toLowerCase();
+  return !!key && (['expense', 'income', 'transfer'] as CategoryKind[]).some(k => allCategories(k, config).some(c => c.name.toLowerCase() === key || (c.builtin && c.id.toLowerCase() === key)));
+}
+
 export function newCustomId() {
   return `c_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }

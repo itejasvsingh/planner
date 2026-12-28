@@ -37,3 +37,37 @@ export function collapseQuickAddOnScroll(e: NativeSyntheticEvent<NativeScrollEve
   else if (dy > 6) setCollapsed(true);
   else if (dy < -6) setCollapsed(false);
 }
+
+/** "Added Chai ₹40 · Undo", shown above the quick-add bar whichever screen it was added from. */
+export type AddedNotice = { text: string; /** What Undo takes back; none = no Undo */ ids: string[] };
+let notice: AddedNotice | null = null;
+const noticeListeners = new Set<() => void>();
+const undone = new Set<string>();
+
+export function showAdded(next: AddedNotice | null) {
+  notice = next;
+  noticeListeners.forEach((l) => l());
+}
+
+export function useAddedNotice() {
+  return useSyncExternalStore(
+    (cb) => {
+      noticeListeners.add(cb);
+      return () => noticeListeners.delete(cb);
+    },
+    () => notice,
+    () => notice,
+  );
+}
+
+export const markUndone = (id: string) => void undone.add(id);
+
+/** Pins an expense that was saved before the phone knew where it was. Not one that was taken back meanwhile. */
+export async function pinLater(
+  ids: string[],
+  pin: Promise<{ place: { lat: number; lng: number }; placeName?: string } | null>,
+  update: (id: string, patch: { place: { lat: number; lng: number }; placeName?: string }, opts: { quiet: true }) => unknown,
+) {
+  const at = await pin.catch(() => null);
+  if (at) for (const id of ids) if (!undone.has(id)) void update(id, { place: at.place, ...(at.placeName ? { placeName: at.placeName } : {}) }, { quiet: true });
+}
