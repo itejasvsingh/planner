@@ -8,6 +8,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { LayoutAnimation } from 'react-native';
 import { getPhoneVariants } from '@/lib/phone';
 import { billsToGenerate } from '@/lib/recurring';
+import { joinPatches, separatePatches, type Pair } from '@/lib/typed-match';
 import { newDocId, pushOp, pushOps, useOutbox } from '@/lib/outbox';
 import { overlay, SERVER_TIMESTAMP, type OutboxOp } from '@/lib/outbox-core';
 
@@ -57,7 +58,9 @@ type Shared = {
   items: PlannerItem[];
   loading: boolean;
   error: string | null;
-  snapshot: { items: PlannerItem[]; loading: boolean; error: string | null; deletedIds: string[] };
+  /** The server has answered: what's listed isn't only this phone's saved copy. */
+  synced: boolean;
+  snapshot: { items: PlannerItem[]; loading: boolean; error: string | null; deletedIds: string[]; synced: boolean };
   /** Ids of automatic transactions the user deleted (kept as `type: 'deleted'` markers, never shown). */
   deletedIds: string[];
   listeners: Set<() => void>;
@@ -69,19 +72,21 @@ type Shared = {
 const shared = new Map<string, Shared>();
 const PERSIST_DELAY_MS = 400;
 /** Sources that add transactions automatically (same list as lib/recordTransaction.ts). */
+/** The bank's records joined to typed entries in this session, to show at once when they're separated again. */
+const joinedBanks = new Map<string, PlannerItem>();
 const AUTO_SOURCES = ['sms', 'email', 'gmail', 'statement'];
 
 function sharedFor(owner: string): Shared {
   let s = shared.get(owner);
   if (!s) {
-    s = { items: [], loading: true, error: null, snapshot: { items: [], loading: true, error: null, deletedIds: [] }, deletedIds: [], listeners: new Set(), users: 0, stop: null, queue: [], persistTimer: null };
+    s = { items: [], loading: true, error: null, synced: false, snapshot: { items: [], loading: true, error: null, deletedIds: [], synced: false }, deletedIds: [], listeners: new Set(), users: 0, stop: null, queue: [], persistTimer: null };
     shared.set(owner, s);
   }
   return s;
 }
 
 function emit(s: Shared) {
-  s.snapshot = { items: s.items, loading: s.loading, error: s.error, deletedIds: s.deletedIds };
+  s.snapshot = { items: s.items, loading: s.loading, error: s.error, deletedIds: s.deletedIds, synced: s.synced };
   s.listeners.forEach((l) => l());
 }
 
@@ -118,6 +123,7 @@ export function forgetItems(owner: string) {
   if (s.stop) s.stop();
   s.stop = null;
   s.items = [];
+  s.synced = false;
   s.deletedIds = [];
   emit(s);
 }
@@ -164,7 +170,10 @@ function startSync(owner: string): () => void {
       { includeMetadataChanges: true },
       (snapshot) => {
         retryCount = 0;
-        if (!snapshot.metadata.fromCache) serverSeen = true;
+        if (!snapshot.metadata.fromCache) {
+          serverSeen = true;
+          if (!s.synced) { s.synced = true; emit(s); }
+        }
         if (!serverSeen && (hadCache || snapshot.empty)) {
           // Offline cold start: keep the device cache on screen.
           setShared(owner, { loading: false });
@@ -229,7 +238,7 @@ function restartSync(owner: string) {
 export function usePlannerItems(phone: string | null) {
   const owner = phone || 'guest';
   const { queue } = useOutbox(owner);
-  const { items, loading, error, deletedIds } = useSyncExternalStore(
+  const { items, loading, error, deletedIds, synced } = useSyncExternalStore(
     useCallback((cb: () => void) => {
       const s = sharedFor(owner);
       s.listeners.add(cb);
@@ -288,6 +297,43 @@ export function usePlannerItems(phone: string | null) {
         return;
       }
       await pushOp(owner, { kind: 'delete', col: COL, id });
+    },
+    [setItems, owner],
+  );
+
+  /** A payment you typed and the bank's record of it become one entry: yours, with the bank's account and time. */
+  const joinMatched = useCallback(
+    async (pairs: Pair<PlannerItem>[]) => {
+      if (!pairs.length) return;
+      const patches = new Map<string, Record<string, unknown>>();
+      for (const { typed, bank } of pairs) {
+        const j = joinPatches(typed, bank);
+        patches.set(typed.id, j.typed);
+        patches.set(bank.id, j.bank);
+        joinedBanks.set(bank.id, bank);
+      }
+      setItems((prev) => prev.map((i) => (patches.has(i.id) ? { ...i, ...patches.get(i.id) } : i)));
+      await pushOps(owner, [...patches].map(([id, patch]) => ({ kind: 'update' as const, col: COL, id, patch })));
+    },
+    [setItems, owner],
+  );
+
+  /** "Not the same payment": the bank's record is listed again, and the two are never joined again. `remove`: your entry goes. */
+  const separateMatched = useCallback(
+    async (id: string, remove = false) => {
+      const typed = sharedFor(owner).items.find((i) => i.id === id);
+      if (!typed?.bankMatch) return;
+      const bankId = typed.bankMatch.id;
+      const back = separatePatches(typed);
+      const bank = joinedBanks.get(bankId);
+      setItems((prev) => [
+        ...(bank && !prev.some((i) => i.id === bankId) ? [{ ...bank, ...back.bank }] : []),
+        ...prev.filter((i) => !(remove && i.id === id)).map((i) => (i.id === id ? { ...i, ...back.typed } as PlannerItem : i)),
+      ]);
+      await pushOps(owner, [
+        remove ? { kind: 'delete' as const, col: COL, id } : { kind: 'update' as const, col: COL, id, patch: back.typed },
+        { kind: 'update' as const, col: COL, id: bankId, patch: back.bank },
+      ]);
     },
     [setItems, owner],
   );
@@ -542,7 +588,8 @@ export function usePlannerItems(phone: string | null) {
   return { 
     items,
     deletedIds,
-    loading, error, refresh,
+    loading, error, refresh, synced,
+    joinMatched, separateMatched,
     toggleDone, 
     deleteItem,
     updateItem,

@@ -13,7 +13,7 @@ export type StatementTxn = {
   ref: string | null;
 };
 
-export type ExistingItem = { id: string; type?: string; amount?: string | number; date?: string | null; dueDate?: string | null };
+export type ExistingItem = { id: string; type?: string; amount?: string | number; date?: string | null; dueDate?: string | null; bankMatch?: { id: string } | null };
 
 export type MatchStatus = 'new' | 'imported' | 'likely' | 'deleted';
 export type PlannedRow = StatementTxn & { id: string; status: MatchStatus; matchId?: string };
@@ -54,13 +54,14 @@ const direction = (t?: string) => (t === 'expense' ? 'expense' : 'income');
  */
 export function planRows(rows: StatementTxn[], ids: string[], items: ExistingItem[], deletedIds: string[] = []): PlannedRow[] {
   const deleted = new Set(deletedIds);
-  const byId = new Set(items.map(i => i.id));
+  // Including rows counted under an entry you typed
+  const byId = new Set(items.flatMap(i => (i.bankMatch ? [i.id, i.bankMatch.id] : [i.id])));
   const pool = items.filter(i => isMoney(i.type));
   const used = new Set<string>(ids.filter(id => byId.has(id)));
   return rows.map((r, i) => {
     const id = ids[i];
-    if (deleted.has(id)) return { ...r, id, status: 'deleted' as const };
     if (byId.has(id)) return { ...r, id, status: 'imported' as const, matchId: id };
+    if (deleted.has(id)) return { ...r, id, status: 'deleted' as const };
     let best: ExistingItem | null = null;
     let bestGap = Infinity;
     for (const it of pool) {

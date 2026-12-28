@@ -1,3 +1,4 @@
+import { bankAmount } from './typedMatch';
 import { createHash } from 'node:crypto';
 import { db, FieldValue } from './firebase';
 import { istParts } from './recordTransaction';
@@ -219,8 +220,8 @@ export async function cardSummaries(phone: string, now = Date.now()): Promise<Ca
       for (const d of snap.docs) {
         const x = d.data();
         if ((x.date || '') < since) continue;
-        if (x.type === 'expense') spentSince += Number(x.amount) || 0;
-        else if (x.type === 'income') spentSince -= Number(x.amount) || 0; // refunds to the card
+        if (x.type === 'expense') spentSince += bankAmount(x);
+        else if (x.type === 'income') spentSince -= bankAmount(x); // refunds to the card
       }
     }
     // Paid: the user said so for this statement, payments cover it, or the bill reminder was ticked off

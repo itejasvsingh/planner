@@ -2,6 +2,7 @@ import NotificationsManager from '@/components/NotificationsManager';
 import TaskRollover from '@/components/TaskRollover';
 import SuspiciousWatcher from '@/components/SuspiciousWatcher';
 import BuyWatcher from '@/components/BuyWatcher';
+import MatchWatcher from '@/components/MatchWatcher';
 import StatementWatcher from '@/components/StatementWatcher';
 import SyncPrompt from '@/components/SyncPrompt';
 import QuickAddBar from '@/components/QuickAddBar';
@@ -135,6 +136,7 @@ export default function TabsLayout() {
       <TaskRollover />
       <SuspiciousWatcher />
       <BuyWatcher />
+      <MatchWatcher />
       <StatementWatcher />
       <SyncPrompt />
       {/* Lists scroll under the clock otherwise */}

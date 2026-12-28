@@ -22,10 +22,12 @@ const when = (ms: number) => {
  * SMS & Gmail log: each money message of the last 30 days and what Align did with it. Tap one to correct it: remove
  * something that wasn't a payment, or add a payment that was skipped as an ad.
  */
-export default function MessageLog({ items, onRemove }: {
+export default function MessageLog({ items, onRemove, onSeparate }: {
   /** Your transactions, to tell whether a logged one is still counted */
-  items: { id: string }[];
+  items: { id: string; title?: string; bankMatch?: { id: string } | null }[];
   onRemove: (itemId: string) => Promise<unknown> | void;
+  /** The payment and the entry you typed for it are two after all */
+  onSeparate: (typedId: string) => Promise<unknown> | void;
 }) {
   const c = useTheme();
   const [log, setLog] = useState<LoggedMessage[] | null>(null);
@@ -43,6 +45,8 @@ export default function MessageLog({ items, onRemove }: {
   useEffect(() => whenSignedIn(() => { load(); }), [load]);
 
   const counted = useMemo(() => new Set(items.map(i => i.id)), [items]);
+  // Payments you had typed yourself: counted under your own entry
+  const typedFor = useMemo(() => new Map(items.filter(i => i.bankMatch).map(i => [i.bankMatch!.id, i])), [items]);
   const shown = useMemo(() => (log || []).filter(m =>
     filter === 'all' || (filter === 'ad' ? m.outcome === 'ad' : filter === 'sms' ? m.source === 'sms' : m.source !== 'sms')), [log, filter]);
 
@@ -101,12 +105,14 @@ export default function MessageLog({ items, onRemove }: {
           {shown.slice(0, limit).map((m, i) => {
             const Icon = m.source === 'sms' ? MessageSquare : Mail;
             const isCounted = counted.has(m.itemId);
-            const status = m.outcome === 'ad' ? (isCounted ? 'Ad, but counted' : 'Ad, not counted')
+            const mine = isCounted ? undefined : typedFor.get(m.itemId);
+            const status = mine ? `Counted as “${mine.title}”` : m.outcome === 'ad' ? (isCounted ? 'Ad, but counted' : 'Ad, not counted')
               : m.outcome === 'duplicate' ? (isCounted ? 'Counted' : 'Repeat, counted once')
               : isCounted ? 'Counted' : 'Removed';
-            const live = isCounted && m.outcome !== 'ad';
+            const live = (isCounted && m.outcome !== 'ad') || !!mine;
             const isOpen = open === m.id;
-            const action = isCounted ? { label: 'Not a payment, remove it', run: () => remove(m) }
+            const action = mine ? { label: 'Not the same payment, keep both', run: async () => { setOpen(null); await onSeparate(mine.id); setNote(`${m.merchant} and “${mine.title}” are now two payments.`); } }
+              : isCounted ? { label: 'Not a payment, remove it', run: () => remove(m) }
               : m.outcome === 'ad' ? { label: 'This was a payment, add it', run: () => add(m) } : null;
             return (
               <View key={m.id} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>

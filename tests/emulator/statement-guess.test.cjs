@@ -176,10 +176,11 @@ test('a long statement is saved in one go, only once, and leaves out what alerts
   await item({ amount: 103, date: '2026-10-05' }); // the SMS for row 3, a day later
   await item({ type: 'deleted', deletedType: 'expense', amount: 104, date: day(4) }); // deleted in the app: stays deleted
   await item({ amount: 20, split: { total: 105 }, date: day(5) }); // split with friends
-  await item({ amount: 106, date: day(6), source: 'manual' }); // typed by hand: not an automatic duplicate
+  const typed = await item({ amount: 106, date: day(6), source: 'manual' }); // typed by hand: the row is counted under it
   const opts = { bankId: 'icici', bankName: 'ICICI Bank', at: Date.now(), creditCard: false, last4: '0733' };
   const t = Date.now();
-  assert.equal((await importStatementRows(P, rows, opts)).added, 397);
+  assert.equal((await importStatementRows(P, rows, opts)).added, 396);
+  assert.equal((await typed.get()).data().bankMatch.title, 'Shop');
   assert.ok(Date.now() - t < 8000, `took ${Date.now() - t} ms`);
   assert.equal((await importStatementRows(P, rows, opts)).added, 0, 'read again: nothing new');
 });

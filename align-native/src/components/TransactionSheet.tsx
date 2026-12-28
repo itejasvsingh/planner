@@ -56,9 +56,11 @@ interface TransactionSheetProps {
     /** `pin`: where a new expense was made, when the phone hadn't answered yet as it was saved. */
     onSave: (updates: any, later?: { pin?: ReturnType<typeof autoPlace> }) => Promise<void>;
     onDelete?: (id: string) => Promise<void>;
+    /** "Not the same?" on an entry joined to the bank's record of it. */
+    onSeparate?: (id: string) => Promise<void>;
 }
 
-export default function TransactionSheet({ visible, onClose, item, onSave, onDelete, items = [], awareness, onPatchItem, friends = [], groups = [], groupDrafts, startSplit = false }: TransactionSheetProps) {
+export default function TransactionSheet({ visible, onClose, item, onSave, onDelete, onSeparate, items = [], awareness, onPatchItem, friends = [], groups = [], groupDrafts, startSplit = false }: TransactionSheetProps) {
     const { isDark } = useTheme();
     const sheetBottom = useSheetBottom();
     const c = isDark ? Colors.dark : Colors.light;
@@ -120,7 +122,7 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
     const [splitDraft, setSplitDraft] = useState<SplitDraft>(emptyDraft);
 
 
-    const detectedSource = !!item?.autoDetected && (item.cardLast4 || item.accountLast4) ? String(item.cardLast4 || item.accountLast4) : null;
+    const detectedSource = (!!item?.autoDetected || !!item?.bankMatch) && (item.cardLast4 || item.accountLast4) ? String(item.cardLast4 || item.accountLast4) : null;
     const detectedLabel = cardChoices.find(o => o.last4 === detectedSource || String(o.last4 || '').endsWith(detectedSource || '\0'))?.label || `••${detectedSource}`;
 
     useEffect(() => {
@@ -262,6 +264,18 @@ export default function TransactionSheet({ visible, onClose, item, onSave, onDel
     const dateField = (
                         <View style={{ gap: 8 }}>
                             <DatePick value={keyToDate(date)} onChange={d => setDate(dateToKey(d))} mode="past" />
+                            {item?.bankMatch ? (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                    <Text style={{ color: c.textTertiary, fontSize: 12, lineHeight: 17, flex: 1 }}>
+                                        Counted once with your {item.bankMatch.bank || 'bank'} {SOURCE_NAME[item.bankMatch.source] || 'message'}: {item.bankMatch.title}
+                                    </Text>
+                                    {onSeparate ? (
+                                        <Pressable accessibilityRole="button" accessibilityLabel="Not the same payment, keep both" onPress={() => { void onSeparate(item.id); onClose(); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+                                            <Text style={{ color: c.accent, fontWeight: '700', fontSize: 13 }}>Not the same?</Text>
+                                        </Pressable>
+                                    ) : null}
+                                </View>
+                            ) : null}
                             {item?.autoDetected ? (
                                 <Text style={{ color: c.textTertiary, fontSize: 12 }}>
                                     {[item.time ? `Recorded at ${formatClock(item.time)}` : 'Recorded automatically', SOURCE_NAME[item.source] ? `from ${SOURCE_NAME[item.source]}` : '', item.ref ? `· ref ${item.ref}` : ''].filter(Boolean).join(' ')}

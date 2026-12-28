@@ -1,11 +1,12 @@
 import type { AccountBalance, CardSummary } from '@/lib/gmail-connect';
+import { bankAmount } from './typed-match';
 
 /**
  * Bank balances and card amounts owed, brought up to date: the server holds the last balance an alert quoted, and
  * anything recorded since then (by the item's date and time) is applied on top. One place, so the Cards page and the
  * Money overview always show the same total.
  */
-type Item = { type?: string; cardLast4?: string | null; accountLast4?: string | null; date?: string | null; time?: string | null; amount?: number | string | null };
+type Item = { type?: string; cardLast4?: string | null; accountLast4?: string | null; date?: string | null; time?: string | null; amount?: number | string | null; split?: { total?: number; paidBy?: string } | null; source?: string; autoDetected?: boolean };
 
 type Named = { last4?: string | null; bankName?: string; issuerName?: string; name?: string };
 // An account is matched by its digits, or its bank when an alert gave none
@@ -38,7 +39,7 @@ export function adjustBalances(baseAccounts: AccountBalance[], baseCards: CardSu
     if (!ref && !item.cardLast4) continue;
     const ts = stamp(item);
     if (ts === null) continue;
-    const amt = Number(item.amount) || 0;
+    const amt = bankAmount(item);
     const acc = accounts.find(a => accountId(a) === item.accountLast4 || accountId(a) === item.cardLast4);
     if (acc && ts > acc.at) {
       // Money out of the account: spends and transfers; money in: income and deposits
@@ -55,7 +56,7 @@ export function adjustBalances(baseAccounts: AccountBalance[], baseCards: CardSu
       let spent = 0;
       for (const item of items) {
         if (item.cardLast4 !== card.last4 || !item.date || item.date < since) continue;
-        const amt = Number(item.amount) || 0;
+        const amt = bankAmount(item);
         if (item.type === 'expense') spent += amt;
         else if (item.type === 'income') spent -= amt;
       }

@@ -39,12 +39,14 @@ export function collapseQuickAddOnScroll(e: NativeSyntheticEvent<NativeScrollEve
 }
 
 /** "Added Chai ₹40 · Undo", shown above the quick-add bar whichever screen it was added from. */
-export type AddedNotice = { text: string; /** What Undo takes back; none = no Undo */ ids: string[] };
+export type AddedNotice = { text: string; /** What Undo takes back; none = no Undo */ ids: string[]; /** Another button instead of Undo */ action?: { label: string; run: () => void }; /** The typed entry a match is about */ about?: string };
 let notice: AddedNotice | null = null;
 const noticeListeners = new Set<() => void>();
 const undone = new Set<string>();
 
 export function showAdded(next: AddedNotice | null) {
+  // Matched to the bank's message before "Added …" could show: that says more
+  if (next && !next.about && notice?.about && next.ids.includes(notice.about)) return;
   notice = next;
   noticeListeners.forEach((l) => l());
 }

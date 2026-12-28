@@ -9,7 +9,7 @@ import { istParts, recordTransaction } from './recordTransaction';
  * as an ad), server-only in money_accounts/<phone>/message_log. Holds the amount, name, bank and time; the text only
  * for a skipped SMS ad (long numbers hidden), never for an email.
  */
-export type LogOutcome = 'added' | 'duplicate' | 'ad';
+export type LogOutcome = 'added' | 'duplicate' | 'matched' | 'ad';
 export type LoggedMessage = {
   id: string; source: 'sms' | 'email' | 'gmail'; outcome: LogOutcome; at: number; bank: string | null;
   type: 'expense' | 'income'; amount: number; merchant: string; preview: string | null;
@@ -50,7 +50,7 @@ export async function listMessages(phone: string, now = Date.now()): Promise<Log
 }
 
 /** "It was a payment": records a message that was skipped as an ad. */
-export async function addSkipped(phone: string, id: string): Promise<'added' | 'duplicate' | 'missing'> {
+export async function addSkipped(phone: string, id: string): Promise<'added' | 'duplicate' | 'matched' | 'missing'> {
   const ref = col(phone).doc(id);
   const x = (await ref.get()).data() as Stored | undefined;
   if (!x || x.outcome !== 'ad') return 'missing';

@@ -1,3 +1,4 @@
+import { bankAmount } from './typedMatch';
 import { createHash } from 'node:crypto';
 import { db, FieldValue } from './firebase';
 import { seal } from './secretBox';
@@ -126,9 +127,9 @@ export async function importStatementRows(
       const x = d.data();
       if (x.source === 'statement' || !x.date || x.date < dates[0] || x.date > dates[dates.length - 1]) continue;
       if (x.type !== 'expense' && x.type !== 'income' && x.type !== 'transfer') continue;
-      const i = unmatched.findIndex((r) => Math.abs(r.amount - Number(x.amount)) < 0.01 && Math.abs(day(r.date) - day(x.date)) <= 2);
+      const i = unmatched.findIndex((r) => Math.abs(r.amount - bankAmount(x)) < 0.01 && Math.abs(day(r.date) - day(x.date)) <= 2);
       if (i >= 0) unmatched.splice(i, 1);
-      else extras.push({ title: String(x.title || 'Payment'), amount: Number(x.amount) || 0, date: x.date });
+      else extras.push({ title: String(x.title || 'Payment'), amount: bankAmount(x), date: x.date });
     }
   }
 

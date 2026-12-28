@@ -21,6 +21,7 @@ import FriendsCard from '@/components/finance/FriendsCard';
 import ReviewSheet from '@/components/finance/ReviewSheet';
 import CategoryPicker from '@/components/CategoryPicker';
 import { findSuspicious } from '@/lib/suspicious';
+import { matchTyped } from '@/lib/typed-match';
 import { clock, forDay, todayKey } from '@/lib/dates';
 import NinetyDayView from '@/components/finance/NinetyDayView';
 import { savePlace } from '@/lib/places-store';
@@ -77,7 +78,7 @@ export default function FinanceScreen() {
     const tabSpace = useTabBarSpace();
     const c = theme.isDark ? Colors.dark : Colors.light;
     
-    const { items, loading, updateItem, deleteItem, addItem, refresh } = usePlannerItems(phone);
+    const { items, loading, updateItem, deleteItem, addItem, refresh, synced, joinMatched, separateMatched } = usePlannerItems(phone);
     const router = useRouter();
     const [refreshing, setRefreshing] = useState(false);
     if (refreshing && !loading) setRefreshing(false);
@@ -176,6 +177,9 @@ export default function FinanceScreen() {
     const today = todayKey();
     const flags = useMemo(() => findSuspicious(items, today), [items, today]);
     const reported = useMemo(() => items.filter(i => i.review === 'not_me'), [items]);
+    // A payment you typed and one from the bank that could be the same: only you can tell
+    const askPairs = useMemo(() => (synced ? matchTyped(items).ask : []), [items, synced]);
+    const toCheck = flags.length + askPairs.length;
     const [reviewOpen, setReviewOpen] = useState(false);
 
     // Splitwise-style balances with friends, across all time
@@ -446,11 +450,11 @@ export default function FinanceScreen() {
                         />
                         )}
                     </>) : (<>
-                    {(flags.length > 0 || reported.length > 0) && (
+                    {(toCheck > 0 || reported.length > 0) && (
                         <Pressable accessibilityRole="button" onPress={() => setReviewOpen(true)} style={[styles.alert, { backgroundColor: c.expenseSoft }]}>
                             <ShieldAlert color={c.expense} size={18} />
                             <Text style={{ color: c.expense, fontWeight: '700', flex: 1, fontSize: 14 }}>
-                                {flags.length ? `${flags.length} payment${flags.length === 1 ? '' : 's'} to check` : `${reported.length} reported as not yours`}
+                                {toCheck ? `${toCheck} payment${toCheck === 1 ? '' : 's'} to check` : `${reported.length} reported as not yours`}
                             </Text>
                             <Text style={{ color: c.expense, fontWeight: '700', fontSize: 13 }}>Review</Text>
                         </Pressable>
@@ -766,6 +770,9 @@ export default function FinanceScreen() {
             <ReviewSheet
                 visible={reviewOpen}
                 flags={flags}
+                pairs={askPairs}
+                onSame={pair => void joinMatched([pair])}
+                onDifferent={pair => void updateItem(pair.typed.id, { notSame: [...(pair.typed.notSame || []), pair.bank.id] })}
                 reported={reported}
                 onClose={() => setReviewOpen(false)}
                 onReview={(item, review) => void updateItem(item.id, { review })}
@@ -780,6 +787,7 @@ export default function FinanceScreen() {
                 onClose={() => setIsSheetVisible(false)}
                 onSave={handleSave}
                 onDelete={deleteItem}
+                onSeparate={separateMatched}
                 items={items}
                 awareness={(cat, amt) => {
                     const limit = categoryBudgets(limits)[cat] || 0;

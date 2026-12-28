@@ -1,14 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const ts = require('typescript');
-
-const src = fs.readFileSync(path.join(__dirname, '../align-native/src/lib/account-balances.ts'), 'utf8').replace(/^import .*$/gm, '');
-const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const mod = { exports: {} };
-new Function('module', 'exports', out)(mod, mod.exports);
-const { adjustBalances, recentForAccount, transactionsForAccount } = mod.exports;
+const { adjustBalances, recentForAccount, totalSeries, transactionsForAccount } = require('jiti')(__filename)(path.join(__dirname, '../align-native/src/lib/account-balances.ts'));
 
 const at = new Date('2026-10-10T09:00:00').getTime();
 const acct = { id: 'a', bankId: 'hdfc', bankName: 'HDFC', last4: '1234', balance: 10000, at };
@@ -49,7 +42,6 @@ test('balances: an unticked account stays listed but is left out of the total an
 });
 
 test('total series: sums the ticked accounts day by day, carries balances forward, ends at today\'s total', () => {
-  const { totalSeries } = mod.exports;
   const a = { balance: 700, history: [{ d: '2026-10-01', b: 1000 }, { d: '2026-10-03', b: 800 }] };
   const b = { balance: 400, history: [{ d: '2026-10-02', b: 500 }] };
   const off = { balance: 9999, excluded: true, history: [{ d: '2026-10-01', b: 9999 }] };

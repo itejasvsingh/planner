@@ -1,4 +1,5 @@
 import type { ExpenseSplit } from './splits';
+import type { BankMatch } from './typed-match';
 
 export type PlannerSubtask = {
   done?: boolean;
@@ -77,6 +78,12 @@ export type PlannerItem = {
   /** Last digits of the credit card it was paid with (alerts set it; "Paid with" in the form too). */
   cardLast4?: string | null;
   accountLast4?: string | null;
+  bankId?: string | null;
+  bankName?: string | null;
+  /** On an entry you typed: the bank's record of the same payment, kept hidden so it counts once (lib/typed-match.ts). */
+  bankMatch?: BankMatch | null;
+  /** Bank records you said are a different payment. */
+  notSame?: string[];
   /** Your answer when Align flagged it as unusual: yours, or not (see lib/suspicious.ts). */
   review?: 'mine' | 'not_me' | null;
   bill?: { issuer: string; issuerName: string; last4: string | null; totalDue: number; minDue: number | null };

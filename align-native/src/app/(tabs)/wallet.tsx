@@ -41,7 +41,7 @@ export default function WalletScreen() {
   const theme = useTheme();
   const c = theme.isDark ? Colors.dark : Colors.light;
   const router = useRouter();
-  const { items, loading, updateItem, deleteItem, refresh } = usePlannerItems(phone);
+  const { items, loading, updateItem, deleteItem, separateMatched, refresh } = usePlannerItems(phone);
   const { learnMerchant } = useCategoryConfig();
   const cardData = useCards(phone);
   const [refreshing, setRefreshing] = useState(false);
@@ -305,12 +305,12 @@ export default function WalletScreen() {
             <Text style={[Type.title, { color: c.text }]}>SMS & Gmail log</Text>
             <Text style={{ color: c.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 4 }}>What Align read in the last 30 days. Tap one to correct it.</Text>
             <UnreadMessages />
-            <MessageLog items={items} onRemove={deleteItem} />
+            <MessageLog items={items} onRemove={deleteItem} onSeparate={separateMatched} />
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
-      <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} />
+      <TransactionSheet visible={editing !== null} item={editing} onClose={() => setEditing(null)} onSave={save} onDelete={deleteItem} onSeparate={separateMatched} />
       <AccountSheet
         phone={phone}
         account={adjusted?.accounts.find(a => a.id === openAccount) || null}

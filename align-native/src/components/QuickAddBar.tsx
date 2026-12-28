@@ -26,7 +26,7 @@ export default function QuickAddBar() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { phone } = usePhone();
-  const { items, addItem, updateItem, deleteItem } = usePlannerItems(phone);
+  const { items, addItem, updateItem, deleteItem, separateMatched } = usePlannerItems(phone);
   const { merchantRule } = useCategoryConfig();
   const added = useAddedNotice();
   const [feedback, setFeedback] = useState('');
@@ -55,7 +55,9 @@ export default function QuickAddBar() {
   const undo = () => {
     for (const id of added?.ids || []) {
       markUndone(id);
-      void deleteItem(id);
+      // Already joined to the bank's record: that one is a real payment, so it's listed again
+      if (items.find(i => i.id === id)?.bankMatch) void separateMatched(id, true);
+      else void deleteItem(id);
       // A "Buy later" item this expense had ticked off is open again
       for (const b of items) if (b.type === 'buy' && b.boughtTx === id) void updateItem(b.id, { done: false, boughtTx: null }, { quiet: true });
     }
@@ -200,9 +202,9 @@ export default function QuickAddBar() {
       {!!added && !feedback && (
         <View style={[styles.feedback, { backgroundColor: theme.backgroundElement, borderColor: theme.border, borderWidth: 1, width: '100%', paddingVertical: 6 }]}>
           <Text accessibilityLiveRegion="polite" style={{ color: theme.text, flex: 1, fontSize: 14, lineHeight: 19, fontWeight: '600' }}>{added.text}</Text>
-          {added.ids.length > 0 && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Undo" onPress={undo} style={{ minHeight: 44, minWidth: 56, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 14 }}>Undo</Text>
+          {(added.ids.length > 0 || added.action) && (
+            <Pressable accessibilityRole="button" accessibilityLabel={added.action?.label || 'Undo'} onPress={added.action ? () => { added.action!.run(); showAdded(null); } : undo} style={{ minHeight: 44, minWidth: 56, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 14 }}>{added.action?.label || 'Undo'}</Text>
             </Pressable>
           )}
         </View>

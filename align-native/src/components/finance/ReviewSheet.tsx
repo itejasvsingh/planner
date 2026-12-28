@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, ShieldAlert, ShieldCheck } from 'lucide-react-native';
+import { ChevronLeft, Copy, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import { Text } from '@/components/ui/text';
 import { Pressable } from '@/components/ui/pressable';
 import { clock } from '@/lib/dates';
 import { Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Flag } from '@/lib/suspicious';
-import type { PlannerItem } from '@/lib/planner-item';
+import { itemTime, type PlannerItem } from '@/lib/planner-item';
+import type { Pair } from '@/lib/typed-match';
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const when = (t: PlannerItem) => {
@@ -47,9 +48,13 @@ function NotMeSteps() {
  * Payments that look unusual for you, one by one: "This was me" quiets it; "Family / my account" turns it
  * into a transfer and remembers the payee; "Not me" keeps it flagged with what to do next.
  */
-export default function ReviewSheet({ visible, flags, reported, onClose, onReview, onTransfer }: {
+export default function ReviewSheet({ visible, flags, pairs, reported, onClose, onReview, onTransfer, onSame, onDifferent }: {
   visible: boolean;
   flags: Flag[];
+  /** Something you typed and a bank payment that may be the same one */
+  pairs: Pair<PlannerItem>[];
+  onSame: (pair: Pair<PlannerItem>) => void;
+  onDifferent: (pair: Pair<PlannerItem>) => void;
   reported: PlannerItem[];
   onClose: () => void;
   onReview: (item: PlannerItem, review: 'mine' | 'not_me' | null) => void;
@@ -70,12 +75,39 @@ export default function ReviewSheet({ visible, flags, reported, onClose, onRevie
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 + insets.bottom, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' }}>
           <Text style={{ color: c.text, fontSize: 24, fontWeight: '800' }}>Check these payments</Text>
-          <Text style={{ color: c.textSecondary, fontSize: 13, lineHeight: 19 }}>
+          {pairs.map(pair => (
+            <View key={`${pair.typed.id}_${pair.bank.id}`} style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Copy color={c.accent} size={20} />
+                <Text style={{ color: c.text, fontWeight: '700', fontSize: 16, flex: 1 }}>Is this one payment?</Text>
+                <Text style={{ color: c.text, fontWeight: '800', fontSize: 17, fontVariant: ['tabular-nums'] }}>{inr(Number(pair.bank.amount) || 0)}</Text>
+              </View>
+              {([['You typed', pair.typed], ['Your bank', pair.bank]] as const).map(([who, t]) => (
+                <View key={who} style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                  <Text style={{ color: c.textTertiary, fontSize: 13, width: 70 }}>{who}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: c.text, fontWeight: '600', fontSize: 14 }} numberOfLines={2}>{t.title}</Text>
+                    <Text style={{ color: c.textTertiary, fontSize: 12 }}>{when({ ...t, time: itemTime(t) })}</Text>
+                  </View>
+                </View>
+              ))}
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${pair.typed.title}: the same payment, count it once`} onPress={() => onSame(pair)} style={[styles.btn, { flex: 1, backgroundColor: c.accentFill }]}>
+                  <Text style={{ color: c.onAccent, fontWeight: '700' }}>Yes, count once</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${pair.typed.title}: two payments`} onPress={() => onDifferent(pair)} style={[styles.btn, { flex: 1, backgroundColor: c.backgroundMuted }]}>
+                  <Text style={{ color: c.text, fontWeight: '700' }}>No, two payments</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+
+          {(flags.length > 0 || !pairs.length) && <Text style={{ color: c.textSecondary, fontSize: 13, lineHeight: 19 }}>
             Align compares new payments with your last 90 days. These look unusual for you. Most will be fine; tell Align
             and it won’t ask again. Money to family or your own accounts is never flagged once you mark it.
-          </Text>
+          </Text>}
 
-          {flags.length === 0 && reported.length === 0 && (
+          {flags.length === 0 && pairs.length === 0 && reported.length === 0 && (
             <View style={[styles.card, { backgroundColor: c.backgroundElement, borderColor: c.border, alignItems: 'center', gap: 8 }]}>
               <ShieldCheck color={c.income} size={28} />
               <Text style={{ color: c.text, fontWeight: '700' }}>Nothing unusual right now</Text>

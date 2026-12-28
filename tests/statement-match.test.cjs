@@ -56,3 +56,9 @@ test('rows you deleted in Align are not offered again', () => {
   const plan = planRows(rows, ['auto_x', 'stmt_y'], [], ['auto_x']);
   assert.deepEqual(plan.map(p => p.status), ['deleted', 'new']);
 });
+
+test('a row counted under an entry you typed is already in Align, not "deleted by you"', () => {
+  const r = { date: '2026-12-28', description: 'UPI RAMESH', merchant: 'Ramesh', category: 'Other', amount: 20, type: 'expense', ref: null };
+  const [p] = planRows([r], ['auto_1'], [{ id: 't1', type: 'expense', amount: 20, date: '2026-12-28', bankMatch: { id: 'auto_1' } }], ['auto_1']);
+  assert.equal(p.status, 'imported');
+});

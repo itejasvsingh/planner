@@ -7,6 +7,8 @@ const path = require('node:path');
 
 // Exercise the real hook's write paths with the outbox and Firestore mocked out.
 // No credentials, network requests, or production records are used.
+const typedMatch = require('jiti')(__filename)(path.join(__dirname, '../align-native/src/lib/typed-match.ts'));
+
 function setup({ phone = 'test-owner' } = {}) {
   const ops = [];
   const states = [];
@@ -56,6 +58,7 @@ function setup({ phone = 'test-owner' } = {}) {
       if (name.endsWith('/haptics')) return { triggerHaptic() {} };
       if (name.endsWith('/phone')) return { getPhoneVariants: p => [p] };
       if (name.endsWith('/recurring')) return { billsToGenerate: () => [] };
+      if (name.endsWith('/typed-match')) return typedMatch;
       if (name.endsWith('/outbox')) return outbox;
       if (name.endsWith('/outbox-core')) return core.exports;
       throw new Error(`Unexpected dependency: ${name}`);
@@ -118,4 +121,33 @@ test('deleting an imported transaction leaves a hidden marker so the next sync d
   assert.equal(ops[0].patch.type, 'deleted');
   assert.equal(ops[0].patch.deletedType, 'expense');
   assert.equal(items().length, 0, 'both are gone from the list');
+});
+
+const PAIR = [
+  { id: 'auto_9', type: 'expense', title: 'RAMESH KUMAR', amount: 20, date: '2026-10-05', time: '09:02', source: 'sms', autoDetected: true, accountLast4: '1234' },
+  { id: 'typed_9', type: 'expense', title: 'Chai', amount: 20, date: '2026-10-05' },
+];
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+test('a typed payment and the bank’s record become one entry, yours; separating lists both again', async () => {
+  const { hook, items, ops } = setup();
+  await hook.importItems(PAIR);
+  ops.length = 0;
+  await hook.joinMatched([{ typed: items().find(i => i.id === 'typed_9'), bank: items().find(i => i.id === 'auto_9') }]);
+  assert.deepEqual(plain(items().map(i => [i.id, i.title, i.accountLast4])), [['typed_9', 'Chai', '1234']]);
+  assert.deepEqual(ops.map(o => [o.kind, o.id]), [['update', 'typed_9'], ['update', 'auto_9']], 'yours is written first');
+  assert.equal(ops[1].patch.mergedInto, 'typed_9');
+  await hook.separateMatched('typed_9');
+  assert.deepEqual(plain(items().map(i => [i.id, i.type]).sort()), [['auto_9', 'expense'], ['typed_9', 'expense']]);
+  assert.deepEqual(plain(items().find(i => i.id === 'typed_9').notSame), ['auto_9']);
+});
+
+test('Undo on something typed that was already joined brings the bank’s payment back', async () => {
+  const { hook, items, ops } = setup();
+  await hook.importItems(PAIR);
+  await hook.joinMatched([{ typed: items().find(i => i.id === 'typed_9'), bank: items().find(i => i.id === 'auto_9') }]);
+  ops.length = 0;
+  await hook.separateMatched('typed_9', true);
+  assert.deepEqual(plain(items().map(i => [i.id, i.type])), [['auto_9', 'expense']]);
+  assert.deepEqual(ops.map(o => [o.kind, o.id]), [['delete', 'typed_9'], ['update', 'auto_9']]);
 });

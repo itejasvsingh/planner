@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { db, FieldValue } from './firebase';
 import type { ParsedTransaction } from './smsParse';
 import { allMerchantRules, ruleFor, SELF_TRANSFER } from './merchantRules';
+import { joinPatches, matchTyped, type MatchItem } from './typedMatch';
 
 export type Channel = 'sms' | 'email' | 'gmail' | 'statement';
 
@@ -114,6 +115,11 @@ export async function recordStatement(phone: string, entries: StatementEntry[], 
     const close = [e.date, shiftDate(e.date, -1), shiftDate(e.date, 1)];
     return !saved.some((d) => { const x = d.data(); return close.includes(x.date) && (x.amount === e.tx.amount || x.split?.total === e.tx.amount) && samePayment(x, e.tx, 'statement', 1); });
   });
+  // Rows you had typed yourself: your entry stays, the row is kept as a hidden marker (see recordTransaction)
+  const rows = new Map(fresh.map((e) => [e.docId, itemOf(phone, e.tx, e.tx.type === 'transfer' ? e.tx.category : ruleFor(opts.rules.merchants, e.tx.merchant) || e.tx.category, { source: 'statement', date: e.date, card: opts.card ? { last4: opts.card } : null, account: opts.account })]));
+  const typed = saved.map((d) => ({ ...(d.data() as MatchItem), id: d.id })).filter((x) => !x.autoDetected && !AUTOMATIC.includes(String(x.source)));
+  const joins = matchTyped([...typed, ...[...rows].map(([id, x]) => ({ ...x, id, createdAt: Date.now() }) as MatchItem)]).sure.map((p) => ({ id: p.typed.id, bankId: p.bank.id, ...joinPatches(p.typed, p.bank) }));
+  const joined = new Map(joins.map((j) => [j.bankId, j.bank]));
   const wrong = mine.filter((d) => {
     const x = d.data();
     return !used.has(d.id) && (x.type === 'expense' || x.type === 'income') && untouched(x) && (opts.balances || []).some((b) => b.date === x.date && Math.abs(Math.abs(b.balance) - x.amount) < 0.011)
@@ -121,10 +127,8 @@ export async function recordStatement(phone: string, entries: StatementEntry[], 
   });
 
   const writes: ((b: FirebaseFirestore.WriteBatch) => void)[] = [
-    ...fresh.map((e) => (b: FirebaseFirestore.WriteBatch) => {
-      const category = e.tx.type === 'transfer' ? e.tx.category : ruleFor(opts.rules.merchants, e.tx.merchant) || e.tx.category;
-      b.set(items.doc(e.docId), itemOf(phone, e.tx, category, { source: 'statement', date: e.date, card: opts.card ? { last4: opts.card } : null, account: opts.account }));
-    }),
+    ...[...rows].map(([id, x]) => (b: FirebaseFirestore.WriteBatch) => { b.set(items.doc(id), { ...x, ...joined.get(id) }); }),
+    ...joins.map((j) => (b: FirebaseFirestore.WriteBatch) => { b.update(items.doc(j.id), j.typed); }),
     ...updates.map((u) => (b: FirebaseFirestore.WriteBatch) => { b.update(u.ref, { type: 'transfer', category: u.tx.category, tags: [u.tx.category] }); }),
     ...wrong.map((d) => (b: FirebaseFirestore.WriteBatch) => {
       b.set(db.collection('money_accounts').doc(phone).collection('removed').doc(d.id), { ...d.data(), removedAt: Date.now(), why: 'balance read as amount' });
@@ -137,7 +141,7 @@ export async function recordStatement(phone: string, entries: StatementEntry[], 
     await batch.commit();
   }
   if (wrong.length) console.info(`Statement: ${wrong.length} wrong entries from an earlier reading taken out`);
-  return fresh.length;
+  return fresh.length - joins.length;
 }
 
 function itemOf(phone: string, tx: Recorded, category: string, opts: { source: Channel; mailbox?: 1 | 2; date: string; time?: string | null; card?: { last4: string } | null; account?: string | null; bank?: { id: string; name: string } | null }) {
@@ -161,7 +165,9 @@ function itemOf(phone: string, tx: Recorded, category: string, opts: { source: C
   };
 }
 
-async function recordedElsewhere(phone: string, tx: Recorded, date: string, source: Channel, mailbox: number) {
+/** Everything saved with this amount on the day or a day either side of it. */
+async function sameAmountNear(phone: string, tx: Recorded, date: string) {
+  const found: FirebaseFirestore.QueryDocumentSnapshot[] = [];
   for (const d of [date, shiftDate(date, -1), shiftDate(date, 1)]) {
     const onDay = db.collection('planner_items').where('ownerId', '==', phone).where('date', '==', d);
     // A payment split with friends keeps only your share as its amount; the bank amount is the split's total.
@@ -169,11 +175,16 @@ async function recordedElsewhere(phone: string, tx: Recorded, date: string, sour
       onDay.where('amount', '==', tx.amount).limit(10).get(),
       onDay.where('split.total', '==', tx.amount).limit(10).get(),
     ]);
-    for (const doc of [...same.docs, ...split.docs]) {
-      if (samePayment(doc.data(), tx, source, mailbox)) return true;
-    }
+    found.push(...same.docs, ...split.docs);
   }
-  return false;
+  return found;
+}
+
+/** The expense you typed for this payment, when that's clear (lib/typedMatch.ts). Unclear ones are asked about in the app. */
+function typedFor(near: FirebaseFirestore.QueryDocumentSnapshot[], bank: MatchItem): FirebaseFirestore.DocumentReference | null {
+  const typed = near.map((d) => ({ ...(d.data() as MatchItem), id: d.id, ref: d.ref })).filter((x) => !x.autoDetected && !AUTOMATIC.includes(String(x.source)));
+  const pair = typed.length ? matchTyped<MatchItem & { ref?: FirebaseFirestore.DocumentReference }>([...typed, bank]).sure[0] : null;
+  return pair?.typed.ref || null;
 }
 
 /** The document an automatic transaction is saved under (also how the message log finds it). */
@@ -188,7 +199,8 @@ export function transactionDocId(phone: string, tx: Pick<ParsedTransaction, 'ref
  * - with a bank ref, every source uses the same document (`auto_<sha256(phone_ref_<ref>)>`, also what statement
  *   import uses), created only if missing so user edits are never overwritten;
  * - without one, `dedupText` keys the document (the message text, or the Gmail message id);
- * - either way, a matching payment already recorded from another source counts as this one.
+ * - either way, a matching payment already recorded from another source counts as this one;
+ * - one you typed yourself takes over the bank's details and stays the only entry ('matched').
  * Deleting an automatic transaction in the app keeps its document as `type: 'deleted'` (see deleteItem in
  * align-native/src/lib/use-planner-items.ts), so it blocks both checks and the payment stays deleted.
  */
@@ -200,7 +212,7 @@ export async function recordTransaction(
   /** `text`: the message (not stored), to recognise transfers between your own accounts. */
   /** `rules`: your payee rules, when the caller already has them (many rows at once). */
   opts: { source: Channel; dedupText: string; /** Which of the person's two Gmail accounts it came from */ mailbox?: 1 | 2; date: string; time?: string | null; card?: { last4: string } | null; account?: string | null; /** The bank an account alert came from, so an account with no quoted balance can still be listed by name. */ bank?: { id: string; name: string } | null; docId?: string; text?: string; rules?: { merchants: Record<string, string>; transfers: Record<string, string> } },
-): Promise<'added' | 'duplicate'> {
+): Promise<'added' | 'duplicate' | 'matched'> {
   // Your rules first: money to family or your own accounts is a transfer, and your category beats the guess
   const rules = opts.rules || (await allMerchantRules(phone));
   const tx = withRules(parsed, rules, opts.text);
@@ -210,11 +222,16 @@ export async function recordTransaction(
   // sent again ("Refresh balances") it must not be added a second time
   const older = !opts.docId && tx.ref && opts.dedupText ? db.collection('planner_items').doc(transactionDocId(phone, { ref: null }, opts.dedupText)) : null;
 
-  if (await recordedElsewhere(phone, tx, opts.date, opts.source, opts.mailbox || 1)) return 'duplicate';
+  const near = await sameAmountNear(phone, tx, opts.date);
+  if (near.some((d) => samePayment(d.data(), tx, opts.source, opts.mailbox || 1))) return 'duplicate';
   const category = tx.type === 'transfer' ? tx.category : ruleFor(rules.merchants, tx.merchant) || tx.category;
 
-  const created = await db.runTransaction(async (t) => {
-    const [now, before] = await Promise.all([t.get(ref), older ? t.get(older) : null]);
+  const item = itemOf(phone, tx, category, opts);
+  const asBank: MatchItem = { ...item, createdAt: Date.now(), id: ref.id };
+  const typedRef = typedFor(near, asBank);
+
+  return db.runTransaction(async (t) => {
+    const [now, before, typed] = await Promise.all([t.get(ref), older ? t.get(older) : null, typedRef ? t.get(typedRef) : null]);
     if (now.exists) {
       // Both sides of one bank reference (out of one of your accounts, into another): you moved your own money
       const x = now.data()!;
@@ -223,11 +240,24 @@ export async function recordTransaction(
         && opts.account && x.accountLast4 && x.accountLast4 !== opts.account) {
         t.update(ref, { type: 'transfer', category: 'Self Transfer', tags: ['Self Transfer'], accountLast4: x.type === 'expense' ? x.accountLast4 : opts.account });
       }
-      return false;
+      // The same, when the side that left was one you had typed: your entry is the move
+      if (x.type === 'deleted' && x.mergedInto && x.deletedType === 'expense' && tx.type === 'income' && tx.ref && x.ref === tx.ref && x.amount === tx.amount
+        && opts.source !== 'statement' && opts.account && x.accountLast4 && x.accountLast4 !== opts.account) {
+        const mine = await t.get(db.collection('planner_items').doc(String(x.mergedInto)));
+        if (mine.exists && mine.data()!.type === 'expense' && !mine.data()!.split) t.update(mine.ref, { type: 'transfer', category: 'Self Transfer', tags: ['Self Transfer'] });
+      }
+      return 'duplicate';
     }
-    if (before?.exists) return false;
-    t.set(ref, itemOf(phone, tx, category, opts));
-    return true;
+    if (before?.exists) return 'duplicate';
+    // You typed this one: your entry stays, and the bank's is kept as a hidden marker, so its email copy, its statement
+    // row or the same SMS sent again can't bring it back
+    if (typedRef && typed?.exists && !typed.data()!.bankMatch) {
+      const join = joinPatches({ ...(typed.data() as MatchItem), id: typedRef.id }, asBank);
+      t.update(typedRef, join.typed);
+      t.set(ref, { ...item, ...join.bank });
+      return 'matched';
+    }
+    t.set(ref, item);
+    return 'added';
   });
-  return created ? 'added' : 'duplicate';
 }
